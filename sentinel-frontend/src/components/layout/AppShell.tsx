@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   Activity, Bell, Boxes, ChevronDown, ClipboardList, Gauge, ShieldCheck,
   Siren, Settings, TerminalSquare, UserRound,
@@ -23,6 +23,8 @@ interface AppShellProps {
 
 export function AppShell({ connection, lastUpdated }: AppShellProps) {
   const connectionLabel = connection === 'connected' ? 'Monitoring' : connection === 'connecting' ? 'Starting' : 'Disconnected'
+  const { pathname } = useLocation()
+  const pageTitle = navItems.find(({ to }) => to === pathname)?.label ?? 'Overview'
 
   return (
     <div className="app-shell">
@@ -47,15 +49,15 @@ export function AppShell({ connection, lastUpdated }: AppShellProps) {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb-block">
-            <div className="breadcrumb">Workspace <span>/</span> Production</div>
-            <h1>Overview</h1>
+            <div className="breadcrumb">Workspace <span>/</span> target-app</div>
+            <h1>{pageTitle}</h1>
           </div>
           <div className="topbar-actions">
-            <button className="service-select" type="button">target-app <ChevronDown size={14} /></button>
+            <Link className="service-select" to="/services">target-app <ChevronDown size={14} /></Link>
             <div className="monitor-state"><span className={`status-dot ${connection}`} />{connectionLabel}</div>
             <span className="updated">Updated {lastUpdated ? lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}</span>
-            <button className="icon-button" type="button" aria-label="Notifications"><Bell size={17} /></button>
-            <button className="profile" type="button" aria-label="User profile"><UserRound size={16} /></button>
+            <Link className="icon-button" to="/incidents" aria-label="View incidents"><Bell size={17} /></Link>
+            <span className="profile" aria-label="Sentinel operator"><UserRound size={16} /></span>
           </div>
         </header>
         <Outlet />
