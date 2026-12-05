@@ -2,7 +2,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { useStatus } from './hooks/useStatus'
 import { Overview } from './pages/Overview'
-import { AuditLogs, Incidents, Investigator, Metrics, Recovery, Services, Settings } from './pages/PlaceholderPages'
+import { AuditLogs, Incidents, Investigator, Metrics, Recovery, Services, Settings } from './pages/DashboardPages'
 
 function App() {
   const { status, connection, lastUpdated, error } = useStatus()
@@ -10,7 +10,7 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<AppShell connection={connection} lastUpdated={lastUpdated} />}>
+        <Route element={<AppShell connection={connection} lastUpdated={lastUpdated} targetName={status?.service_name ?? 'target-app'} />}>
           <Route index element={<Overview status={status} connection={connection} error={error} />} />
           <Route path="services" element={<Services />} />
           <Route path="metrics" element={<Metrics />} />

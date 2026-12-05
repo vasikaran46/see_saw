@@ -19,9 +19,10 @@ const navItems = [
 interface AppShellProps {
   connection: ConnectionState
   lastUpdated: Date | null
+  targetName: string
 }
 
-export function AppShell({ connection, lastUpdated }: AppShellProps) {
+export function AppShell({ connection, lastUpdated, targetName }: AppShellProps) {
   const connectionLabel = connection === 'connected' ? 'Monitoring' : connection === 'connecting' ? 'Starting' : 'Disconnected'
   const { pathname } = useLocation()
   const pageTitle = navItems.find(({ to }) => to === pathname)?.label ?? 'Overview'
@@ -49,11 +50,11 @@ export function AppShell({ connection, lastUpdated }: AppShellProps) {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb-block">
-            <div className="breadcrumb">Workspace <span>/</span> target-app</div>
+            <div className="breadcrumb">Workspace <span>/</span> {targetName}</div>
             <h1>{pageTitle}</h1>
           </div>
           <div className="topbar-actions">
-            <Link className="service-select" to="/services">target-app <ChevronDown size={14} /></Link>
+            <Link className="service-select" to="/services">{targetName} <ChevronDown size={14} /></Link>
             <div className="monitor-state"><span className={`status-dot ${connection}`} />{connectionLabel}</div>
             <span className="updated">Updated {lastUpdated ? lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}</span>
             <Link className="icon-button" to="/incidents" aria-label="View incidents"><Bell size={17} /></Link>

@@ -30,9 +30,15 @@ function formatTime(value?: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
+function formatLogDetail(detail: unknown) {
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object') return JSON.stringify(detail) ?? ''
+  return ''
+}
+
 function logLabel(entry: LogEntry) {
   const response = entry.status ? `HTTP ${entry.status}` : entry.event_type
-  return [entry.method, entry.endpoint, response].filter(Boolean).join(' · ') || entry.detail || entry.kind || 'Target app event'
+  return [entry.method, entry.endpoint, response].filter(Boolean).join(' · ') || formatLogDetail(entry.detail) || entry.kind || 'Target app event'
 }
 
 export function Overview({ status, connection, error }: OverviewProps) {
@@ -65,7 +71,8 @@ export function Overview({ status, connection, error }: OverviewProps) {
   const cpu = status?.cpu_percent
   const memory = status?.memory_mb
   const latency = status?.p95_latency_ms
-  const healthTone = status?.is_healthy ? 'good' : 'warning'
+  const healthTone = status?.is_healthy && !status.monitoring_error ? 'good' : 'warning'
+  const serviceLabel = status?.monitoring_error ? 'Setup required' : status ? (status.is_healthy ? 'Healthy' : 'Degraded') : '-'
   const recentLogs = logs?.items ?? logs?.requests ?? logs?.events ?? []
 
   return <div className="page-content">
@@ -77,7 +84,7 @@ export function Overview({ status, connection, error }: OverviewProps) {
     {dataError && connection === 'connected' && <section className="data-error" role="status">{dataError}</section>}
 
     <section className="metric-grid" aria-label="System health summary">
-      <MetricCard label="Service Status" value={status ? (status.is_healthy ? 'Healthy' : 'Degraded') : '-'} icon={ShieldCheck} tone={healthTone} />
+      <MetricCard label="Service Status" value={serviceLabel} icon={ShieldCheck} tone={healthTone} />
       <MetricCard label="CPU Usage" value={cpu == null ? '-' : cpu.toFixed(1)} unit="%" icon={Cpu} tone={cpu != null && cpu > 80 ? 'warning' : 'good'} />
       <MetricCard label="Memory Usage" value={memory == null ? '-' : memory.toFixed(1)} unit="MB" icon={Database} tone="good" />
       <MetricCard label="P95 Latency" value={latency == null ? '-' : latency.toFixed(1)} unit="ms" icon={TimerReset} tone={latency != null && latency > 500 ? 'warning' : 'good'} />
@@ -88,7 +95,7 @@ export function Overview({ status, connection, error }: OverviewProps) {
       <div className="workflow">
         {[
           ['Target app', 'Health + metrics', Activity], ['Collection', 'Every 5 seconds', Gauge], ['Detection', 'Threshold analysis', Siren],
-          ['Investigation', 'Evidence-backed AI', ShieldCheck], ['Approval', 'Human control', ShieldCheck], ['Recovery', 'Verified action', Activity],
+          ['Investigation', 'Live evidence; AI optional', ShieldCheck], ['Approval', 'Human control', ShieldCheck], ['Recovery', 'Approval required', Activity],
         ].map(([label, detail, Icon], index) => {
           const WorkflowIcon = Icon as typeof Activity
           return <div className="workflow-step" key={String(label)}>
@@ -111,7 +118,7 @@ export function Overview({ status, connection, error }: OverviewProps) {
           </Link>
         ))}</div> : <div className="incident-empty">
           <div className="empty-icon"><Siren size={18} /></div>
-          <div><strong>No incidents recorded</strong><span>{connection === 'connected' ? 'Sentinel is monitoring; an incident will appear here when thresholds are crossed.' : 'Incident data is unavailable until the backend reconnects.'}</span></div>
+          <div><strong>No incidents recorded</strong><span>{status?.monitoring_error || (connection === 'connected' ? 'Sentinel is monitoring; an incident will appear here when thresholds are crossed.' : 'Incident data is unavailable until the backend reconnects.')}</span></div>
         </div>}
       </article>
 

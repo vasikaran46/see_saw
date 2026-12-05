@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Activity, AlertTriangle, Boxes, ChartNoAxesCombined, Check, CircleAlert,
@@ -6,16 +6,14 @@ import {
   Search, Settings as SettingsIcon, ShieldCheck, Siren, TerminalSquare,
 } from 'lucide-react'
 import {
-  CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from 'recharts'
-import {
   getAudit, getIncidents, getInvestigations, getLogs, getMetrics, getRecovery,
   getServices, getSettings, investigateIncident,
 } from '../services/api'
 import type {
-  Incident, Investigation, InvestigationRunResult, LogEntry, RecentLogs,
-  RecoveryItem,
+  Investigation, InvestigationRunResult, LogEntry, RecentLogs,
 } from '../types/metrics'
+
+const MetricsHistoryChart = lazy(() => import('./MetricsHistoryChart'))
 
 function usePolling<T>(load: () => Promise<T>, interval = 15000) {
   const [data, setData] = useState<T | null>(null)
@@ -77,13 +75,14 @@ function formatTime(value?: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
-function getLogRows(data: RecentLogs | null): LogEntry[] {
-  return data?.items ?? data?.requests ?? data?.events ?? []
+function formatLogDetail(detail: unknown) {
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object') return JSON.stringify(detail) ?? ''
+  return ''
 }
 
-function logSummary(entry: LogEntry) {
-  const status = entry.status ? `HTTP ${entry.status}` : entry.event_type
-  return [entry.method, entry.endpoint, status].filter(Boolean).join(' · ') || entry.detail || entry.kind || 'Application event'
+function getLogRows(data: RecentLogs | null): LogEntry[] {
+  return data?.items ?? data?.requests ?? data?.events ?? []
 }
 
 function severityClass(value: string) {
@@ -117,15 +116,16 @@ export function Metrics() {
   const load = useCallback(() => getMetrics(150), [])
   const { data, loading, error, refresh } = usePolling(load, 15000)
   const records = data ?? []
-  const chartData = useMemo(() => [...records].reverse().map((record) => ({
+  const chartData = [...records].reverse().map((record) => ({
     ...record,
     time: new Date(record.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-  })), [records])
+  }))
 
   return <div className="page-content">
     <PageHeader eyebrow="Metrics" title="Metrics history" description="Persisted monitoring samples from the configured target application." onRefresh={() => void refresh()} refreshing={loading} />
-    <DataState loading={loading} error={error} empty={!records.length} emptyText="No metric samples are stored yet. The collector saves a sample every five seconds." />
+    <DataState loading={loading} error={error} empty={!records.length} emptyText="No metric samples are available. Confirm TARGET_URL is configured and the target metrics endpoint is reachable." />
     {!!records.length && <>
+      {records.every((record) => record.cpu_percent == null && record.memory_mb == null && record.p95_latency_ms == null) && <div className="data-error">The collector has no target metric values yet. Configure TARGET_URL and confirm the target exposes its health and metrics endpoints.</div>}
       <section className="metric-grid compact-grid">
         <article className="metric-card"><div className="metric-head"><span>Samples shown</span><ChartNoAxesCombined size={16} /></div><div className="metric-value"><strong>{records.length}</strong></div><div className="metric-foot">Latest persisted records</div></article>
         <article className="metric-card"><div className="metric-head"><span>Latest CPU</span><Activity size={16} /></div><div className="metric-value"><strong>{records[0].cpu_percent?.toFixed(1) ?? '—'}</strong><span>%</span></div><div className="metric-foot">{formatTime(records[0].recorded_at)}</div></article>
@@ -134,18 +134,9 @@ export function Metrics() {
       </section>
       <section className="panel chart-panel">
         <div className="panel-header"><div><span className="eyebrow">Historical samples</span><h3>CPU, memory and latency</h3></div><span className="chart-caption">Most recent {records.length} samples</span></div>
-        <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">
-          <LineChart data={chartData} margin={{ top: 16, right: 20, bottom: 4, left: 0 }}>
-            <CartesianGrid stroke="#202936" strokeDasharray="3 3" />
-            <XAxis dataKey="time" tick={{ fill: '#8793a5', fontSize: 10 }} minTickGap={30} />
-            <YAxis yAxisId="left" tick={{ fill: '#8793a5', fontSize: 10 }} />
-            <YAxis yAxisId="right" orientation="right" tick={{ fill: '#8793a5', fontSize: 10 }} />
-            <Tooltip contentStyle={{ background: '#101620', border: '1px solid #202936', borderRadius: 6 }} labelStyle={{ color: '#dce4ef' }} />
-            <Line yAxisId="left" type="monotone" dataKey="cpu_percent" name="CPU %" stroke="#4d86ff" dot={false} connectNulls />
-            <Line yAxisId="right" type="monotone" dataKey="memory_mb" name="Memory MB" stroke="#34d399" dot={false} connectNulls />
-            <Line yAxisId="right" type="monotone" dataKey="p95_latency_ms" name="P95 latency ms" stroke="#fbbf24" dot={false} connectNulls />
-          </LineChart>
-        </ResponsiveContainer></div>
+        <Suspense fallback={<div className="state-card">Loading chart…</div>}>
+          <MetricsHistoryChart data={chartData} />
+        </Suspense>
       </section>
       <section className="panel table-panel">
         <div className="panel-header"><div><span className="eyebrow">Raw samples</span><h3>Recent metrics</h3></div></div>
@@ -182,27 +173,22 @@ export function Incidents() {
 
 export function Investigator() {
   const [searchParams] = useSearchParams()
-  const [selectedId, setSelectedId] = useState(searchParams.get('incident_id') ?? '')
+  const [selectedOverride, setSelectedOverride] = useState<string | null>(null)
   const [run, setRun] = useState<InvestigationRunResult | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
   const incidentsLoad = useCallback(() => getIncidents(200), [])
   const { data: incidentsData, loading, error, refresh } = usePolling(incidentsLoad, 15000)
   const incidents = incidentsData ?? []
+  const preferredId = selectedOverride ?? searchParams.get('incident_id')
+  const selectedId = incidents.some((incident) => incident.id === preferredId)
+    ? preferredId ?? ''
+    : incidents[0]?.id ?? ''
   const selected = incidents.find((incident) => incident.id === selectedId)
   const investigationsLoad = useCallback(() => selectedId ? getInvestigations(selectedId) : Promise.resolve([] as Investigation[]), [selectedId])
   const { data: investigationsData, refresh: refreshInvestigations } = usePolling(investigationsLoad, 15000)
   const investigations = investigationsData ?? []
   const latestSaved = investigations[0]
-
-  useEffect(() => {
-    if (!selectedId && incidents.length) setSelectedId(incidents[0].id)
-  }, [incidents, selectedId])
-
-  useEffect(() => {
-    setRun(null)
-    setRunError(null)
-  }, [selectedId])
 
   const runInvestigation = async () => {
     if (!selectedId) return
@@ -219,8 +205,9 @@ export function Investigator() {
     }
   }
 
-  const report = run?.investigation ?? latestSaved?.report
-  const decision = run?.decision ?? report?.decision
+  const currentRun = run?.incident_id === selectedId ? run : null
+  const report = currentRun?.investigation ?? latestSaved?.report
+  const decision = currentRun?.decision ?? report?.decision
 
   return <div className="page-content">
     <PageHeader eyebrow="AI Investigator" title="Incident investigation" description="Run an evidence-first investigation using real target logs, health checks and historical metrics." onRefresh={() => void refresh()} refreshing={loading} />
@@ -229,7 +216,7 @@ export function Investigator() {
     {!!incidents.length && <section className="panel investigator-panel">
       <div className="investigator-controls">
         <label htmlFor="incident-select"><Search size={15} /> Select incident</label>
-        <select id="incident-select" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+        <select id="incident-select" value={selectedId} onChange={(event) => { setSelectedOverride(event.target.value); setRun(null); setRunError(null) }}>
           {incidents.map((incident) => <option key={incident.id} value={incident.id}>{incident.severity.toUpperCase()} · {incident.incident_type.replaceAll('_', ' ')} · {formatTime(incident.created_at)}</option>)}
         </select>
         <button className="action-button" type="button" onClick={() => void runInvestigation()} disabled={!selectedId || running}>
@@ -239,7 +226,7 @@ export function Investigator() {
       {selected && <div className="incident-context"><span className={severityClass(selected.severity)}>{selected.severity}</span><strong>{selected.description}</strong><span>{selected.service_name} · {selected.status} · {formatTime(selected.created_at)}</span></div>}
       {runError && <div className="data-error" role="alert">{runError}</div>}
       {report ? <div className="investigation-result">
-        <div className="result-header"><div><span className="eyebrow">{run ? 'Latest investigation' : 'Saved investigation'}</span><h3>{report.summary || latestSaved?.summary || 'Investigation report'}</h3></div><span className="state-badge">{run?.investigation ? 'Completed' : latestSaved?.model_used ?? 'Saved'}</span></div>
+        <div className="result-header"><div><span className="eyebrow">{currentRun ? 'Latest investigation' : 'Saved investigation'}</span><h3>{report.summary || latestSaved?.summary || 'Investigation report'}</h3></div><span className="state-badge">{currentRun ? 'Completed' : latestSaved?.model_used ?? 'Saved'}</span></div>
         <div className="details-grid"><article><span className="eyebrow">Root cause</span><p>{report.root_cause || latestSaved?.root_cause || 'No root cause was provided.'}</p></article><article><span className="eyebrow">Recommendation</span><p><strong>{report.recommended_action?.action ?? 'No action'}</strong> — {report.recommended_action?.reason ?? 'No recommendation detail.'}</p><small>Risk: {report.recommended_action?.risk ?? 'unknown'} · Approval required: {report.recommended_action?.requires_approval ? 'yes' : 'no'}</small></article></div>
         {decision && <div className="decision-note"><ShieldCheck size={16} /><span>{decision.reason || decision.status || 'Recommendation evaluated'}{decision.requires_approval ? ' Human approval is required; no recovery action was executed.' : ''}</span></div>}
         {!!report.evidence?.length && <div className="evidence-list"><h4>Observed evidence</h4>{report.evidence.map((item, index) => <article key={`${item.source}-${index}`}><strong>{item.source}</strong><p>{item.observation}</p>{item.relevance && <small>{item.relevance}</small>}</article>)}</div>}
@@ -282,7 +269,7 @@ export function AuditLogs() {
     <section className="panel table-panel">
       <div className="panel-header"><div><span className="eyebrow">Target application</span><h3>Recent request logs</h3></div><span className="chart-caption">{logs.data?.count ?? rows.length} events</span></div>
       {logs.loading ? <DataState loading error={null} empty={false} emptyText="" /> : rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Time</th><th>Kind</th><th>Request</th><th>Status</th><th>Latency</th><th>Error</th></tr></thead>
-        <tbody>{rows.map((entry, index) => <tr key={entry.request_id ?? `${entry.ts}-${index}`}><td>{formatTime(entry.ts)}</td><td>{entry.kind ?? entry.event_type ?? 'request'}</td><td>{[entry.method, entry.endpoint].filter(Boolean).join(' ') || entry.detail || '—'}</td><td>{entry.status ?? '—'}</td><td>{entry.latency_ms == null ? '—' : `${entry.latency_ms.toFixed(1)} ms`}</td><td className={entry.error ? 'error-text' : ''}>{entry.error || '—'}</td></tr>)}</tbody>
+        <tbody>{rows.map((entry, index) => <tr key={entry.request_id ?? `${entry.ts}-${index}`}><td>{formatTime(entry.ts)}</td><td>{entry.kind ?? entry.event_type ?? 'request'}</td><td>{[entry.method, entry.endpoint].filter(Boolean).join(' ') || formatLogDetail(entry.detail) || '—'}</td><td>{entry.status ?? '—'}</td><td>{entry.latency_ms == null ? '—' : `${entry.latency_ms.toFixed(1)} ms`}</td><td className={entry.error ? 'error-text' : ''}>{entry.error || '—'}</td></tr>)}</tbody>
       </table></div> : <div className="state-card"><Activity size={18} /><span>{logs.data?.error || 'No target application logs returned.'}</span></div>}
     </section>
     <section className="panel table-panel">
@@ -312,6 +299,7 @@ export function Settings() {
           <div><span>Collection interval</span><strong>{settings.monitoring_interval_seconds} seconds</strong></div>
           <div><span>Target endpoint</span><strong className={settings.target_configured ? 'config-good' : 'error-text'}>{settings.target_configured ? 'Configured' : 'Missing'}</strong></div>
           <div><span>AI provider</span><strong className={settings.llm_configured ? 'config-good' : 'error-text'}>{settings.llm_configured ? 'Configured' : 'Missing API key'}</strong></div>
+          <div><span>Metrics storage</span><strong>{settings.storage_backend}</strong></div>
           <div><span>Primary model</span><strong>{settings.primary_model}</strong></div>
           <div><span>Fallback model</span><strong>{settings.fallback_model}</strong></div>
         </div>

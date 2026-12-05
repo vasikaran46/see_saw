@@ -8,32 +8,19 @@ BACKEND_DIR = PROJECT_ROOT / "sentinel-backend"
 # Add backend directory to Python's module search path
 sys.path.insert(0, str(BACKEND_DIR))
 
-from database import supabase
-
-
 import os
 import httpx
 from dotenv import load_dotenv
-from database import supabase
+from database import get_recent_metrics as read_recent_metrics
 
 load_dotenv()
 
 TARGET_URL = os.getenv("TARGET_URL", "").rstrip("/")
 
 def get_recent_metrics(limit: int = 10):
-    """Retrieve recent monitoring records from Supabase."""
-
+    """Retrieve recent monitoring records from the configured store."""
     limit = max(1, min(int(limit), 50))
-
-    response = (
-        supabase.table("metrics")
-        .select("*")
-        .order("recorded_at", desc=True)
-        .limit(limit)
-        .execute()
-    )
-
-    return response.data
+    return read_recent_metrics(limit)
 
 def get_recent_logs(limit: int = 20):
     """Retrieve recent application logs from Target App."""
@@ -69,9 +56,20 @@ def check_target_health():
             timeout=10
         )
 
+        try:
+            health_data = response.json()
+        except ValueError:
+            health_data = {}
+
+        application_is_healthy = (
+            health_data.get("status") == "healthy"
+            if isinstance(health_data, dict) and "status" in health_data
+            else response.is_success
+        )
+
         return {
             "http_status": response.status_code,
-            "is_healthy": response.is_success,
+            "is_healthy": response.is_success and application_is_healthy,
             "response": response.text[:2000]
         }
 

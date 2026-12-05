@@ -152,10 +152,18 @@ def calculate_histogram_quantile(buckets, quantile=0.95):
 async def collect_metrics():
     """Collect health and metrics from the Target App."""
 
-    if not TARGET_URL:
-        raise RuntimeError("TARGET_URL is missing from environment")
-
     start = time.perf_counter()
+    if not TARGET_URL:
+        return {
+            "cpu_percent": None,
+            "memory_mb": None,
+            "p95_latency_ms": None,
+            "monitoring_latency_ms": round(
+                (time.perf_counter() - start) * 1000, 2
+            ),
+            "is_healthy": False,
+            "monitoring_error": "TARGET_URL is missing from environment",
+        }
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -167,6 +175,8 @@ async def collect_metrics():
             health_response.raise_for_status()
 
             health_data = health_response.json()
+            if not isinstance(health_data, dict):
+                raise ValueError("Target health response must be a JSON object.")
 
             is_healthy = (
                 health_data.get("status") == "healthy"
@@ -194,9 +204,7 @@ async def collect_metrics():
                 "is_healthy": is_healthy
             }
 
-    except Exception as error:
-        print("Monitoring error:", error)
-
+    except (httpx.HTTPError, ValueError) as error:
         return {
             "cpu_percent": None,
             "memory_mb": None,
@@ -204,5 +212,6 @@ async def collect_metrics():
             "monitoring_latency_ms": round(
                 (time.perf_counter() - start) * 1000, 2
             ),
-            "is_healthy": False
+            "is_healthy": False,
+            "monitoring_error": str(error),
         }

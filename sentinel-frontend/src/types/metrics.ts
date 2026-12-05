@@ -1,6 +1,8 @@
 export interface StatusResponse {
   status?: 'starting' | 'running'
+  service_name?: string
   collected_at?: string
+  monitoring_error?: string
   cpu_percent: number | null
   memory_mb: number | null
   p95_latency_ms: number | null
@@ -87,7 +89,7 @@ export interface LogEntry {
   status?: number
   ts?: string
   event_type?: string
-  detail?: string
+  detail?: unknown
 }
 
 export interface RecentLogs {
@@ -134,6 +136,7 @@ export interface SentinelSettings {
   monitoring_interval_seconds: number
   target_configured: boolean
   llm_configured: boolean
+  storage_backend: 'supabase' | 'sqlite'
   primary_model: string
   fallback_model: string
   thresholds: {
