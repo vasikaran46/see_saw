@@ -1,0 +1,65 @@
+import { NavLink, Outlet } from 'react-router-dom'
+import {
+  Activity, Bell, Boxes, ChevronDown, ClipboardList, Gauge, ShieldCheck,
+  Siren, Settings, TerminalSquare, UserRound,
+} from 'lucide-react'
+import type { ConnectionState } from '../../types/metrics'
+
+const navItems = [
+  { to: '/', label: 'Overview', icon: Gauge },
+  { to: '/services', label: 'Services', icon: Boxes },
+  { to: '/metrics', label: 'Metrics', icon: Activity },
+  { to: '/incidents', label: 'Incidents', icon: Siren },
+  { to: '/investigator', label: 'AI Investigator', icon: TerminalSquare },
+  { to: '/recovery', label: 'Recovery Actions', icon: ShieldCheck },
+  { to: '/audit', label: 'Audit Logs', icon: ClipboardList },
+  { to: '/settings', label: 'Settings', icon: Settings },
+]
+
+interface AppShellProps {
+  connection: ConnectionState
+  lastUpdated: Date | null
+}
+
+export function AppShell({ connection, lastUpdated }: AppShellProps) {
+  const connectionLabel = connection === 'connected' ? 'Monitoring' : connection === 'connecting' ? 'Starting' : 'Disconnected'
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark"><ShieldCheck size={20} /></div>
+          <div><strong>Sentinel</strong><span>Application Intelligence</span></div>
+        </div>
+        <nav className="nav-list" aria-label="Primary navigation">
+          {navItems.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+              <Icon size={17} /><span>{label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <div className="footer-status"><span className={`status-dot ${connection}`} /><span>System {connectionLabel.toLowerCase()}</span></div>
+          <div className="version">Sentinel Core · v1.0.0</div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb-block">
+            <div className="breadcrumb">Workspace <span>/</span> Production</div>
+            <h1>Overview</h1>
+          </div>
+          <div className="topbar-actions">
+            <button className="service-select" type="button">target-app <ChevronDown size={14} /></button>
+            <div className="monitor-state"><span className={`status-dot ${connection}`} />{connectionLabel}</div>
+            <span className="updated">Updated {lastUpdated ? lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}</span>
+            <button className="icon-button" type="button" aria-label="Notifications"><Bell size={17} /></button>
+            <button className="profile" type="button" aria-label="User profile"><UserRound size={16} /></button>
+          </div>
+        </header>
+        <Outlet />
+      </main>
+    </div>
+  )
+}
