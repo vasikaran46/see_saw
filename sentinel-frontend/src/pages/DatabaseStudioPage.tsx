@@ -123,6 +123,7 @@ export function DatabaseStudioPage() {
     () => tables.find((t) => t.name === selectedTable) ?? null,
     [selectedTable, tables],
   )
+  const effectivePrimaryKey = primaryKey ?? activeTableSchema?.primary_key ?? null
 
   const loadRows = useCallback(async (
     tableName: string,
@@ -270,11 +271,13 @@ export function DatabaseStudioPage() {
   }
 
   const handleSelectTable = (tableName: string) => {
+    const schema = tables.find((t) => t.name === tableName)
     setSelectedTable(tableName)
+    setPrimaryKey(schema?.primary_key ?? null)
     setShowInsert(false)
     setNotice(null)
     setInsertDraft({})
-    void loadRows(tableName, 0, source)
+    void loadRows(tableName, 0, source, projectRef)
   }
 
   const startEditRow = (rowIdx: number, row: Record<string, unknown>) => {
@@ -591,8 +594,8 @@ export function DatabaseStudioPage() {
               <div className="db-table-toolbar">
                 <div className="db-table-meta">
                   <h3>{selectedTable}</h3>
-                  {primaryKey ? (
-                    <span className="status-pill tone-healthy">PK: {primaryKey}</span>
+                  {effectivePrimaryKey ? (
+                    <span className="status-pill tone-healthy">PK: {effectivePrimaryKey}</span>
                   ) : (
                     <span className="status-pill tone-warning">Read-only (no primary key)</span>
                   )}
@@ -790,7 +793,7 @@ export function DatabaseStudioPage() {
                     className="action-button secondary compact"
                     type="button"
                     disabled={offset === 0 || rowsLoading}
-                    onClick={() => void loadRows(selectedTable, Math.max(0, offset - limit), source)}
+                    onClick={() => void loadRows(selectedTable, Math.max(0, offset - limit), source, projectRef)}
                   >
                     <ChevronLeft size={13} /> Prev
                   </button>
@@ -798,7 +801,7 @@ export function DatabaseStudioPage() {
                     className="action-button secondary compact"
                     type="button"
                     disabled={rows.length < limit || (totalRows !== null && offset + limit >= totalRows) || rowsLoading}
-                    onClick={() => void loadRows(selectedTable, offset + limit, source)}
+                    onClick={() => void loadRows(selectedTable, offset + limit, source, projectRef)}
                   >
                     Next <ChevronRight size={13} />
                   </button>

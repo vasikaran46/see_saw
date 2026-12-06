@@ -1352,6 +1352,8 @@ async def database_table_rows(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Unable to read table rows: {exc}") from exc
     if res.get("error"):
         return {
             "ok": False,
@@ -1390,6 +1392,8 @@ async def database_insert_row(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Row insert failed: {exc}") from exc
     if not _studio_ok(res):
         raise HTTPException(status_code=400, detail=res.get("error") or "Row insert failed.")
     return {**res, "ok": True, "row": res.get("row") or res.get("inserted")}
@@ -1413,6 +1417,8 @@ async def database_update_row(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Row update failed: {exc}") from exc
     if not _studio_ok(res):
         raise HTTPException(status_code=400, detail=res.get("error") or "Row update failed.")
     return {**res, "ok": True}
@@ -1438,6 +1444,8 @@ async def database_delete_row(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Row delete failed: {exc}") from exc
     if not _studio_ok(res):
         raise HTTPException(status_code=400, detail=res.get("error") or "Row delete failed.")
     return {**res, "ok": True, "deleted": True}

@@ -65,6 +65,7 @@ export function HostingControlPage() {
   const [loading, setLoading] = useState(true)
   const [platformTab, setPlatformTab] = useState<'all' | 'render' | 'vercel'>('all')
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [confirmActionKey, setConfirmActionKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -319,18 +320,37 @@ export function HostingControlPage() {
                                 <td>
                                   {idx === 0 && dep.status === 'live' ? (
                                     <span className="state-badge">Current Live</span>
+                                  ) : confirmActionKey === `render-rb-${dep.id}` ? (
+                                    <span className="db-row-actions">
+                                      <button
+                                        className="action-button danger compact"
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => {
+                                          setConfirmActionKey(null)
+                                          void runAction(
+                                            `render-rb-${dep.id}`,
+                                            () => rollbackRenderService(dep.id),
+                                            `Rolled back Render to deploy ${dep.id}.`,
+                                          )
+                                        }}
+                                      >
+                                        Confirm Rollback
+                                      </button>
+                                      <button
+                                        className="action-button secondary compact"
+                                        type="button"
+                                        onClick={() => setConfirmActionKey(null)}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </span>
                                   ) : (
                                     <button
                                       className="action-button secondary compact"
                                       type="button"
                                       disabled={busyAction !== null}
-                                      onClick={() =>
-                                        void runAction(
-                                          `render-rb-${dep.id}`,
-                                          () => rollbackRenderService(dep.id),
-                                          `Rolled back Render to deploy ${dep.id}.`,
-                                        )
-                                      }
+                                      onClick={() => setConfirmActionKey(`render-rb-${dep.id}`)}
                                     >
                                       {busyAction === `render-rb-${dep.id}` ? <LoaderCircle size={12} className="spinning" /> : <RotateCcw size={12} />}
                                       Rollback
@@ -563,20 +583,41 @@ export function HostingControlPage() {
                                     >
                                       <Rocket size={12} /> Redeploy
                                     </button>
-                                    <button
-                                      className="action-button secondary compact"
-                                      type="button"
-                                      disabled={busyAction !== null || !depId || dep.state !== 'READY'}
-                                      onClick={() =>
-                                        void runAction(
-                                          `vc-rb-${depId}`,
-                                          () => rollbackVercelDeployment(depId),
-                                          `Promoted / rolled back Vercel production to ${depId}.`,
-                                        )
-                                      }
-                                    >
-                                      <RotateCcw size={12} /> Promote
-                                    </button>
+                                    {confirmActionKey === `vc-rb-${depId}` ? (
+                                      <>
+                                        <button
+                                          className="action-button danger compact"
+                                          type="button"
+                                          disabled={busyAction !== null || !depId}
+                                          onClick={() => {
+                                            setConfirmActionKey(null)
+                                            void runAction(
+                                              `vc-rb-${depId}`,
+                                              () => rollbackVercelDeployment(depId),
+                                              `Promoted / rolled back Vercel production to ${depId}.`,
+                                            )
+                                          }}
+                                        >
+                                          Confirm
+                                        </button>
+                                        <button
+                                          className="action-button secondary compact"
+                                          type="button"
+                                          onClick={() => setConfirmActionKey(null)}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        className="action-button secondary compact"
+                                        type="button"
+                                        disabled={busyAction !== null || !depId || dep.state !== 'READY'}
+                                        onClick={() => setConfirmActionKey(`vc-rb-${depId}`)}
+                                      >
+                                        <RotateCcw size={12} /> Promote
+                                      </button>
+                                    )}
                                   </td>
                                 </tr>
                               )

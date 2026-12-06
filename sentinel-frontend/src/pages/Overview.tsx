@@ -56,24 +56,39 @@ export function Overview({ status, connection, error }: OverviewProps) {
   const [dataError, setDataError] = useState<string | null>(null)
 
   useEffect(() => {
-    let active = true
+    let cancelled = false
+    let timer: number | undefined
+
     const refresh = async () => {
       try {
         const [incidentData, logData] = await Promise.all([getIncidents(5), getLogs(5)])
-        if (active) {
+        if (!cancelled) {
           setIncidents(incidentData)
           setLogs(logData)
           setDataError(logData.error ?? null)
         }
       } catch (cause) {
-        if (active) setDataError(cause instanceof Error ? cause.message : 'Unable to load dashboard activity')
+        if (!cancelled) setDataError(cause instanceof Error ? cause.message : 'Unable to load dashboard activity')
+      } finally {
+        if (!cancelled) {
+          timer = window.setTimeout(() => void refresh(), 15000)
+        }
       }
     }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer !== undefined) window.clearTimeout(timer)
+        void refresh()
+      }
+    }
+
     void refresh()
-    const timer = window.setInterval(() => void refresh(), 15000)
+    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
-      active = false
-      window.clearInterval(timer)
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [])
 
@@ -122,12 +137,11 @@ export function Overview({ status, connection, error }: OverviewProps) {
         {[
           ['Target app', 'Health + metrics', Activity], ['Collection', 'Every 5 seconds', Gauge], ['Detection', 'Threshold analysis', Siren],
           ['Investigation', 'Live evidence; AI optional', ShieldCheck], ['Approval', 'Human control', ShieldCheck], ['Recovery', 'Approve & verify', Activity],
-        ].map(([label, detail, Icon], index) => {
+        ].map(([label, detail, Icon]) => {
           const WorkflowIcon = Icon as typeof Activity
           return <div className="workflow-step" key={String(label)}>
             <div className="workflow-icon"><WorkflowIcon size={17} /></div>
             <div><strong>{String(label)}</strong><span>{String(detail)}</span></div>
-            {index < 5 && <div className="workflow-line" />}
           </div>
         })}
       </div>

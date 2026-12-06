@@ -520,3 +520,62 @@ def test_cors_allows_vercel_frontend_origin():
     res = client.get("/health", headers={"Origin": "https://seesaw-ui.vercel.app"})
     assert res.status_code == 200
     assert res.headers.get("access-control-allow-origin") == "https://seesaw-ui.vercel.app"
+
+
+def test_target_supabase_rows_falls_back_to_management_sql_on_403(monkeypatch, tmp_path):
+    _isolate_stores(monkeypatch, tmp_path)
+    config_store.update_integrations({
+        "supabase_access_token": "sbp_mgmt_token_1234",
+        "target_supabase_url": "https://projref123.supabase.co",
+        "target_supabase_service_key": "srv_role_key_1234",
+    })
+
+    def handler(request: httpx.Request):
+        url = str(request.url)
+        if url == "https://projref123.supabase.co/rest/v1/":
+            return httpx.Response(
+                200,
+                json={
+                    "definitions": {
+                        "movies": {
+                            "properties": {
+                                "id": {"type": "integer", "description": "Note:\nThis is a Primary Key.<pk/>"},
+                                "title": {"type": "string"},
+                            },
+                            "required": ["id", "title"],
+                        }
+                    }
+                },
+            )
+        if url.startswith("https://projref123.supabase.co/rest/v1/movies"):
+            return httpx.Response(
+                403,
+                json={"code": "42501", "message": "permission denied for table movies"},
+            )
+        if url == "https://api.supabase.com/v1/projects/projref123/database/query":
+            return httpx.Response(
+                201,
+                json=[{"total": 2, "rows": [{"id": 1, "title": "Leo"}, {"id": 2, "title": "Vikram"}]}],
+            )
+        return httpx.Response(404, json={})
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        supabase_studio.httpx,
+        "get",
+        lambda url, **kw: httpx.Client(transport=transport).get(url, **kw),
+    )
+    monkeypatch.setattr(
+        supabase_studio.httpx,
+        "post",
+        lambda url, **kw: httpx.Client(transport=transport).post(url, **kw),
+    )
+
+    client = TestClient(main.app)
+    res = client.get("/database/tables/movies/rows?source=target&project_ref=projref123", headers=_auth_headers())
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["total"] == 2
+    assert body["primary_key"] == "id"
+    assert [r["title"] for r in body["rows"]] == ["Leo", "Vikram"]

@@ -38,7 +38,7 @@ export function SetupPage({ settings, onSettingsUpdated }: SetupPageProps) {
         <div>
           <span className="eyebrow">Project onboarding</span>
           <h2>Connect your stack (URLs &amp; API keys)</h2>
-          <p>Enter your Render &amp; Vercel website URLs along with Render, Vercel, GitHub, and Supabase API keys in one place to start monitoring and self-healing.</p>
+          <p>Configure Render, Vercel, GitHub, and Supabase URLs and API credentials in one place for monitoring and self-healing.</p>
         </div>
         <button className="action-button secondary" type="button" onClick={() => void handleSkip()} disabled={skipping}>
           {skipping ? <LoaderCircle size={14} className="spinning" /> : <ArrowRight size={14} />}
@@ -46,13 +46,13 @@ export function SetupPage({ settings, onSettingsUpdated }: SetupPageProps) {
         </button>
       </div>
 
-      <section className="panel config-panel">
-        <div className="panel-header">
+      <section className="panel config-panel setup-panel">
+        <div className="panel-header setup-panel-header">
           <div>
             <span className="eyebrow">Single-step setup</span>
             <h3>Website URLs &amp; Platform API Keys</h3>
           </div>
-          <Globe size={17} />
+          <Globe size={18} />
         </div>
         <ConnectionsSetupForm
           key={`${settings.targets.map((t) => t.url).join('|')}-${settings.integrations.render.service_id}-${settings.integrations.vercel.project_id}-${settings.integrations.github.repo}`}

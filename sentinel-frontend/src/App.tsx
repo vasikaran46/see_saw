@@ -77,7 +77,6 @@ function AuthenticatedApp({
         <Route
           element={
             <AppShell
-              connection={connection}
               lastUpdated={lastUpdated}
               targetName={status?.service_name ?? initialSettings?.service_name ?? 'target-app'}
               username={username}

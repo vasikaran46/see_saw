@@ -1,12 +1,11 @@
 import axios from 'axios'
-import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Activity, AlertTriangle, Bot, Boxes, ChartNoAxesCombined, Check, CircleAlert,
-  ClipboardList, Clock3, ExternalLink, Globe, LoaderCircle, Plug, Plus, RefreshCw,
+  ClipboardList, Clock3, ExternalLink, KeyRound, LoaderCircle, Plug, Plus, RefreshCw,
   Save, Search, Settings as SettingsIcon, ShieldCheck, Siren, TerminalSquare, Trash2,
 } from 'lucide-react'
-import { ConnectionsSetupForm } from '../components/ConnectionsSetupForm'
 import {
   approveRecovery, deleteMcpServer, discoverMcpTools, getAudit, getIncidents,
   getInvestigations, getLogs, getMetrics, getRecovery, getServices, getSettings,
@@ -25,25 +24,55 @@ function usePolling<T>(load: () => Promise<T>, interval = 15000) {
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
 
   const refresh = useCallback(async () => {
     try {
       const result = await load()
+      if (!mountedRef.current) return
       setData(result)
       setError(null)
     } catch (cause) {
+      if (!mountedRef.current) return
       setError(cause instanceof Error ? cause.message : 'Unable to load data')
     } finally {
-      setLoading(false)
+      if (mountedRef.current) setLoading(false)
     }
   }, [load])
 
   useEffect(() => {
-    void refresh()
-    if (!interval) return
-    const timer = window.setInterval(() => void refresh(), interval)
-    return () => window.clearInterval(timer)
-  }, [interval, refresh])
+    mountedRef.current = true
+    let cancelled = false
+    let timer: number | undefined
+
+    const runCycle = async () => {
+      try {
+        const result = await load()
+        if (!cancelled) {
+          setData(result)
+          setError(null)
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : 'Unable to load data')
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+          if (interval) {
+            timer = window.setTimeout(() => void runCycle(), interval)
+          }
+        }
+      }
+    }
+
+    void runCycle()
+    return () => {
+      mountedRef.current = false
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [interval, load])
 
   return { data, loading, error, refresh }
 }
@@ -198,10 +227,26 @@ export function Metrics() {
     {!!records.length && <>
       {records.every((record) => record.cpu_percent == null && record.memory_mb == null && record.p95_latency_ms == null && record.monitoring_latency_ms == null) && <div className="data-error">The collector has no target metric values yet. Configure a target URL in Settings and confirm it is reachable.</div>}
       <section className="metric-grid compact-grid">
-        <article className="metric-card"><div className="metric-head"><span>Render / API samples</span><ChartNoAxesCombined size={16} /></div><div className="metric-value"><strong>{renderRecords.length}</strong><span>of {records.length}</span></div><div className="metric-foot">{latestRender?.service_name ?? 'No Render target'}</div></article>
-        <article className="metric-card"><div className="metric-head"><span>Latest Render CPU</span><Activity size={16} /></div><div className="metric-value"><strong>{latestRender?.cpu_percent?.toFixed(1) ?? '—'}</strong><span>%</span></div><div className="metric-foot">{latestRender ? formatTime(latestRender.recorded_at) : 'No sample'}</div></article>
-        <article className="metric-card"><div className="metric-head"><span>Latest Render memory</span><Boxes size={16} /></div><div className="metric-value"><strong>{latestRender?.memory_mb?.toFixed(1) ?? '—'}</strong><span>MB</span></div><div className="metric-foot">P95: {latestRender?.p95_latency_ms?.toFixed(1) ?? '—'} ms</div></article>
-        <article className="metric-card"><div className="metric-head"><span>Latest Vercel latency</span><Clock3 size={16} /></div><div className="metric-value"><strong>{latestVercel?.monitoring_latency_ms?.toFixed(1) ?? '—'}</strong><span>ms</span></div><div className="metric-foot">{latestVercel?.service_name ?? 'No Vercel target'}</div></article>
+        <article className="metric-card">
+          <div className="metric-head"><span>Render / API samples</span><ChartNoAxesCombined size={16} /></div>
+          <div className="metric-value"><strong>{renderRecords.length}</strong><span>of {records.length}</span></div>
+          <div className="metric-foot"><span className={`status-dot ${latestRender ? (latestRender.is_healthy ? 'good' : 'warning') : 'normal'}`} /><span>{latestRender?.service_name ?? 'No Render target'}</span></div>
+        </article>
+        <article className="metric-card">
+          <div className="metric-head"><span>Latest Render CPU</span><Activity size={16} /></div>
+          <div className="metric-value"><strong>{latestRender?.cpu_percent?.toFixed(1) ?? '—'}</strong><span>%</span></div>
+          <div className="metric-foot"><span className={`status-dot ${latestRender?.cpu_percent != null && latestRender.cpu_percent > 85 ? 'warning' : latestRender ? 'good' : 'normal'}`} /><span>{latestRender ? formatTime(latestRender.recorded_at) : 'No sample'}</span></div>
+        </article>
+        <article className="metric-card">
+          <div className="metric-head"><span>Latest Render memory</span><Boxes size={16} /></div>
+          <div className="metric-value"><strong>{latestRender?.memory_mb?.toFixed(1) ?? '—'}</strong><span>MB</span></div>
+          <div className="metric-foot"><span className={`status-dot ${latestRender?.p95_latency_ms != null && latestRender.p95_latency_ms > 1000 ? 'warning' : latestRender ? 'good' : 'normal'}`} /><span>P95: {latestRender?.p95_latency_ms?.toFixed(1) ?? '—'} ms</span></div>
+        </article>
+        <article className="metric-card">
+          <div className="metric-head"><span>Latest Vercel latency</span><Clock3 size={16} /></div>
+          <div className="metric-value"><strong>{latestVercel?.monitoring_latency_ms?.toFixed(1) ?? '—'}</strong><span>ms</span></div>
+          <div className="metric-foot"><span className={`status-dot ${latestVercel ? (latestVercel.is_healthy ? 'good' : 'warning') : 'normal'}`} /><span>{latestVercel?.service_name ?? 'No Vercel target'}</span></div>
+        </article>
       </section>
       <section className="panel chart-panel">
         <div className="panel-header"><div><span className="eyebrow">Historical samples</span><h3>CPU, memory and latency</h3></div><span className="chart-caption">Most recent {records.length} samples</span></div>
@@ -280,18 +325,42 @@ export function Metrics() {
 }
 
 export function Incidents() {
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'resolved'>('all')
   const load = useCallback(() => getIncidents(200), [])
   const { data, loading, error, refresh } = usePolling(load, 10000)
   const incidents = data ?? []
   const active = incidents.filter((incident) => incident.status === 'open')
+  const visibleIncidents = statusFilter === 'all'
+    ? incidents
+    : incidents.filter((incident) => incident.status === statusFilter)
 
   return <div className="page-content">
     <PageHeader eyebrow="Incident command" title="Incident management" description="Automatically detected incidents with status, severity and an evidence-backed investigation workflow." onRefresh={() => void refresh()} refreshing={loading} />
-    <div className="summary-strip"><span><strong>{active.length}</strong> active</span><span><strong>{incidents.length}</strong> total records</span><span>Detection checks health, CPU and P95 latency.</span></div>
-    <DataState loading={loading} error={error} empty={!incidents.length} emptyText="No incidents have been recorded. SeeSaw is collecting metrics and opens incidents when configured thresholds are crossed." />
-    {!!incidents.length && <section className="panel table-panel">
+    <div className="summary-strip summary-strip-split">
+      <div className="summary-strip-metrics">
+        <span><strong>{active.length}</strong> active</span>
+        <span><strong>{incidents.length}</strong> total records</span>
+        <span>Detection monitors health, CPU and P95 latency.</span>
+      </div>
+      {incidents.length > 0 && (
+        <div className="segmented-toggle" role="group" aria-label="Filter incidents by status">
+          {(['all', 'open', 'resolved'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              className={statusFilter === tab ? 'active' : ''}
+              onClick={() => setStatusFilter(tab)}
+            >
+              {tab === 'all' ? 'All' : tab === 'open' ? `Open (${active.length})` : `Resolved (${incidents.length - active.length})`}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+    <DataState loading={loading} error={error} empty={!visibleIncidents.length} emptyText={incidents.length ? `No ${statusFilter} incidents in current view.` : 'No incidents have been recorded. SeeSaw is collecting metrics and opens incidents when configured thresholds are crossed.'} />
+    {!!visibleIncidents.length && <section className="panel table-panel">
       <div className="table-scroll"><table className="data-table"><thead><tr><th>Severity</th><th>Incident</th><th>Service</th><th>Status</th><th>Created</th><th>Action</th></tr></thead>
-        <tbody>{incidents.map((incident) => <tr key={incident.id}>
+        <tbody>{visibleIncidents.map((incident) => <tr key={incident.id}>
           <td><span className={severityClass(incident.severity)}>{incident.severity}</span></td>
           <td><strong>{incident.incident_type.replaceAll('_', ' ')}</strong><span className="table-secondary">{incident.description}</span></td>
           <td>{incident.service_name}</td><td><span className={`state-badge ${incident.status}`}>{incident.status}</span></td><td>{formatTime(incident.created_at)}</td>
@@ -373,8 +442,8 @@ export function Investigator() {
     : incidents[0]?.id ?? ''
   const selected = incidents.find((incident) => incident.id === selectedId)
   const investigationsLoad = useCallback(() => selectedId ? getInvestigations(selectedId) : Promise.resolve([] as Investigation[]), [selectedId])
-  const { data: investigationsData, refresh: refreshInvestigations } = usePolling(investigationsLoad, 15000)
-  const investigations = investigationsData ?? []
+  const { data: investigationsData, loading: investigationsLoading, refresh: refreshInvestigations } = usePolling(investigationsLoad, 15000)
+  const investigations = (investigationsData ?? []).filter((item) => item.incident_id === selectedId)
   const latestSaved = investigations[0]
 
   const runInvestigation = async () => {
@@ -412,7 +481,9 @@ export function Investigator() {
       </div>
       {selected && <div className="incident-context"><span className={severityClass(selected.severity)}>{selected.severity}</span><strong>{selected.description}</strong><span>{selected.service_name} · {selected.status} · {formatTime(selected.created_at)}</span></div>}
       {runError && <div className="data-error" role="alert">{runError}</div>}
-      {report ? <div className="investigation-result">
+      {investigationsLoading && !report && selectedId ? (
+        <div className="state-card"><LoaderCircle size={18} className="spinning" /><span>Loading investigation details…</span></div>
+      ) : report ? <div className="investigation-result">
         <div className="result-header">
           <div className="result-header-main">
             <span className="eyebrow">{currentRun ? 'Latest investigation' : 'Saved investigation'}</span>
@@ -545,14 +616,12 @@ export function Recovery() {
   const load = useCallback(() => getRecovery(100), [])
   const { data, loading, error, refresh } = usePolling(load, 15000)
   const [executingId, setExecutingId] = useState<string | null>(null)
+  const [confirmExecuteId, setConfirmExecuteId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const actions = data ?? []
 
   const handleApprove = async (item: RecoveryItem) => {
-    const actionName = item.recommended_action.action ?? 'recovery action'
-    if (!window.confirm(`Approve and execute "${actionName}" for incident ${item.incident_id.slice(0, 8)}?`)) {
-      return
-    }
+    setConfirmExecuteId(null)
     setExecutingId(item.id)
     setActionError(null)
     try {
@@ -610,10 +679,24 @@ export function Recovery() {
         <div className="recovery-footer">
           <span>{item.decision.reason}</span>
           <div className="recovery-footer-actions">
-            {canApprove && <button className="action-button" type="button" onClick={() => void handleApprove(item)} disabled={executingId === item.id}>
-              {executingId === item.id ? <LoaderCircle size={14} className="spinning" /> : <ShieldCheck size={14} />}
-              {executingId === item.id ? 'Executing…' : 'Approve & execute'}
-            </button>}
+            {canApprove && (
+              confirmExecuteId === item.id ? (
+                <>
+                  <button className="action-button compact" type="button" onClick={() => void handleApprove(item)} disabled={executingId === item.id}>
+                    {executingId === item.id ? <LoaderCircle size={14} className="spinning" /> : <ShieldCheck size={14} />}
+                    Confirm Execute
+                  </button>
+                  <button className="action-button secondary compact" type="button" onClick={() => setConfirmExecuteId(null)} disabled={executingId === item.id}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button className="action-button" type="button" onClick={() => setConfirmExecuteId(item.id)} disabled={executingId === item.id}>
+                  {executingId === item.id ? <LoaderCircle size={14} className="spinning" /> : <ShieldCheck size={14} />}
+                  {executingId === item.id ? 'Executing…' : 'Approve & execute'}
+                </button>
+              )
+            )}
             <Link className="table-link" to={`/investigator?incident_id=${encodeURIComponent(item.incident_id)}`}>View investigation <ExternalLink size={13} /></Link>
           </div>
         </div>
@@ -630,9 +713,18 @@ export function AuditLogs() {
   const events = audit.data ?? []
   const rows = getLogRows(logs.data)
 
+  const [logFilter, setLogFilter] = useState<'all' | 'errors' | 'slow'>('all')
   const [logSummary, setLogSummary] = useState<ErrorLogsSummaryResult | null>(null)
   const [summarizing, setSummarizing] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
+
+  const errorRowsCount = rows.filter((entry) => Boolean(entry.error) || (typeof entry.status === 'number' && entry.status >= 400)).length
+  const slowRowsCount = rows.filter((entry) => typeof entry.latency_ms === 'number' && entry.latency_ms >= 1000).length
+  const visibleLogRows = rows.filter((entry) => {
+    if (logFilter === 'errors') return Boolean(entry.error) || (typeof entry.status === 'number' && entry.status >= 400)
+    if (logFilter === 'slow') return typeof entry.latency_ms === 'number' && entry.latency_ms >= 1000
+    return true
+  })
 
   const handleSummarizeLogs = async () => {
     setSummarizing(true)
@@ -706,10 +798,39 @@ export function AuditLogs() {
       </div>
     </section>
     <section className="panel table-panel">
-      <div className="panel-header"><div><span className="eyebrow">Target application</span><h3>Recent request logs</h3></div><span className="chart-caption">{logs.data?.count ?? rows.length} events</span></div>
-      {logs.loading ? <DataState loading error={null} empty={false} emptyText="" /> : rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Time</th><th>Kind</th><th>Request</th><th>Status</th><th>Latency</th><th>Error</th></tr></thead>
-        <tbody>{rows.map((entry, index) => <tr key={entry.request_id ?? `${entry.ts}-${index}`}><td>{formatTime(entry.ts)}</td><td>{entry.kind ?? entry.event_type ?? 'request'}</td><td>{[entry.method, entry.endpoint].filter(Boolean).join(' ') || formatLogDetail(entry.detail) || '—'}</td><td>{entry.status ?? '—'}</td><td>{entry.latency_ms == null ? '—' : `${entry.latency_ms.toFixed(1)} ms`}</td><td className={entry.error ? 'error-text' : ''}>{entry.error || '—'}</td></tr>)}</tbody>
-      </table></div> : <div className="state-card"><Activity size={18} /><span>{logs.data?.error || 'No target application logs returned.'}</span></div>}
+      <div className="panel-header">
+        <div><span className="eyebrow">Target application</span><h3>Recent request logs</h3></div>
+        <div className="panel-header-actions">
+          {rows.length > 0 && (
+            <div className="segmented-toggle" role="group" aria-label="Filter recent logs">
+              <button type="button" className={logFilter === 'all' ? 'active' : ''} onClick={() => setLogFilter('all')}>
+                All ({rows.length})
+              </button>
+              <button type="button" className={logFilter === 'errors' ? 'active' : ''} onClick={() => setLogFilter('errors')}>
+                Errors ({errorRowsCount})
+              </button>
+              <button type="button" className={logFilter === 'slow' ? 'active' : ''} onClick={() => setLogFilter('slow')}>
+                Slow ({slowRowsCount})
+              </button>
+            </div>
+          )}
+          <span className="chart-caption">{logs.data?.count ?? rows.length} events</span>
+        </div>
+      </div>
+      {logs.loading ? <DataState loading error={null} empty={false} emptyText="" /> : visibleLogRows.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Time</th><th>Kind</th><th>Request</th><th>Status</th><th>Latency</th><th>Error</th></tr></thead>
+        <tbody>{visibleLogRows.map((entry, index) => {
+          const st = entry.status
+          const statusTone = typeof st === 'number' ? (st >= 500 ? 'tone-critical' : st >= 400 ? 'tone-warning' : 'tone-healthy') : 'tone-muted'
+          return <tr key={entry.request_id ?? `${entry.ts}-${index}`}>
+            <td>{formatTime(entry.ts)}</td>
+            <td>{entry.kind ?? entry.event_type ?? 'request'}</td>
+            <td>{[entry.method, entry.endpoint].filter(Boolean).join(' ') || formatLogDetail(entry.detail) || '—'}</td>
+            <td>{st != null ? <span className={`status-pill ${statusTone}`}>{st}</span> : '—'}</td>
+            <td>{entry.latency_ms == null ? '—' : `${entry.latency_ms.toFixed(1)} ms`}</td>
+            <td className={entry.error ? 'error-text' : ''}>{entry.error || '—'}</td>
+          </tr>
+        })}</tbody>
+      </table></div> : <div className="state-card"><Activity size={18} /><span>{rows.length ? `No ${logFilter} log entries in the current batch.` : (logs.data?.error || 'No target application logs returned.')}</span></div>}
     </section>
     <section className="panel table-panel">
       <div className="panel-header"><div><span className="eyebrow">SeeSaw history</span><h3>Incidents and investigations</h3></div><span className="chart-caption">{events.length} events</span></div>
@@ -1189,22 +1310,38 @@ export function Settings({ onSettingsUpdated }: { onSettingsUpdated?: (updated: 
     await refresh()
   }
 
-  const connectionsKey = settings
-    ? `${settings.targets.map((t) => `${t.id}:${t.url}`).join('|')}-${settings.integrations.render.service_id}-${settings.integrations.vercel.project_id}-${settings.integrations.github.repo}`
-    : 'empty-connections'
   const thresholdKey = settings
     ? `${settings.thresholds.cpu_warning}-${settings.thresholds.cpu_critical}-${settings.thresholds.latency_warning_ms}-${settings.thresholds.latency_critical_ms}`
     : 'empty'
   const policyKey = settings ? JSON.stringify(settings.healing_policy) : 'empty-policy'
 
   return <div className="page-content">
-    <PageHeader eyebrow="Settings" title="SeeSaw configuration" description="Manage your website URLs & platform API keys in one place, configure alert limits, autonomous healing rules, and MCP servers." onRefresh={() => void handleRefresh()} refreshing={loading} />
+    <PageHeader eyebrow="Settings" title="SeeSaw configuration" description="Run environment audits, tune alert thresholds, configure autonomous healing rules, and manage external MCP servers." onRefresh={() => void handleRefresh()} refreshing={loading} />
     <DataState loading={loading} error={error} empty={!settings} emptyText="" />
     {settings && <>
       {backendMissingNewFields && <div className="data-error" role="alert">Your running FastAPI backend started before the latest Settings update and does not expose the new policy/integration routes yet. Restart <code>uvicorn main:app</code> and click Refresh.</div>}
       <section className="panel config-panel">
-        <div className="panel-header"><div><span className="eyebrow">Connections</span><h3>Website URLs &amp; Platform API Keys (Render, Vercel, GitHub, Supabase)</h3></div><Globe size={17} /></div>
-        <ConnectionsSetupForm key={connectionsKey} settings={settings} onSaved={handleSettingsChange} />
+        <div className="panel-header">
+          <div><span className="eyebrow">Connections</span><h3>Platform URLs &amp; API credentials</h3></div>
+          <Link className="action-button secondary compact" to="/setup">
+            <KeyRound size={13} /> Manage in Connections &amp; Keys
+          </Link>
+        </div>
+        <div className="connections-overview-bar">
+          <span className={`state-badge ${settings.integrations.render.configured ? 'healthy' : 'not-executed'}`}>
+            Render {settings.integrations.render.configured ? 'Connected' : 'Pending'}
+          </span>
+          <span className={`state-badge ${settings.integrations.vercel.configured ? 'healthy' : 'not-executed'}`}>
+            Vercel {settings.integrations.vercel.configured ? 'Connected' : 'Pending'}
+          </span>
+          <span className={`state-badge ${settings.integrations.github.configured ? 'healthy' : 'not-executed'}`}>
+            GitHub {settings.integrations.github.configured ? 'Connected' : 'Pending'}
+          </span>
+          <span className={`state-badge ${settings.integrations.supabase.configured ? 'healthy' : 'not-executed'}`}>
+            Supabase {settings.integrations.supabase.configured ? 'Connected' : 'SQLite fallback'}
+          </span>
+          <span className="chart-caption">{settings.targets.length} monitored target{settings.targets.length === 1 ? '' : 's'}</span>
+        </div>
       </section>
 
       <section className="panel config-panel">

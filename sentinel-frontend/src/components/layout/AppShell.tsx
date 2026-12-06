@@ -3,7 +3,6 @@ import {
   Activity, Bell, Boxes, ChevronDown, ClipboardList, Cloud, Code2, Database, Gauge,
   KeyRound, LogOut, ShieldCheck, Siren, Settings, TerminalSquare, UserRound,
 } from 'lucide-react'
-import type { ConnectionState } from '../../types/metrics'
 
 const navItems = [
   { to: '/', label: 'Overview', icon: Gauge },
@@ -21,15 +20,13 @@ const navItems = [
 ]
 
 interface AppShellProps {
-  connection: ConnectionState
   lastUpdated: Date | null
   targetName: string
   username?: string | null
   onSignOut?: () => void
 }
 
-export function AppShell({ connection, lastUpdated, targetName, username, onSignOut }: AppShellProps) {
-  const connectionLabel = connection === 'connected' ? 'Monitoring' : connection === 'connecting' ? 'Starting' : 'Disconnected'
+export function AppShell({ lastUpdated, targetName, username, onSignOut }: AppShellProps) {
   const { pathname } = useLocation()
   const pageTitle = navItems.find(({ to }) => to === pathname)?.label ?? 'Overview'
 
@@ -48,7 +45,6 @@ export function AppShell({ connection, lastUpdated, targetName, username, onSign
           ))}
         </nav>
         <div className="sidebar-footer">
-          <div className="footer-status"><span className={`status-dot ${connection}`} /><span>System {connectionLabel.toLowerCase()}</span></div>
           <div className="version">SeeSaw Core · v1.0.0</div>
         </div>
       </aside>
@@ -61,7 +57,6 @@ export function AppShell({ connection, lastUpdated, targetName, username, onSign
           </div>
           <div className="topbar-actions">
             <Link className="service-select" to="/services">{targetName} <ChevronDown size={14} /></Link>
-            <div className="monitor-state"><span className={`status-dot ${connection}`} />{connectionLabel}</div>
             <span className="updated">Updated {lastUpdated ? lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}</span>
             <Link className="icon-button" to="/incidents" aria-label="View incidents"><Bell size={17} /></Link>
             <span className="profile-chip" title={username ?? 'SeeSaw operator'}>
