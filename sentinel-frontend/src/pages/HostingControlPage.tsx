@@ -222,7 +222,7 @@ export function HostingControlPage() {
           <LoaderCircle className="spinning" size={18} /> Loading Render &amp; Vercel hosting state…
         </div>
       ) : (
-        <div className="hosting-stack">
+        <div className={platformTab === 'all' ? 'hosting-split-grid' : 'hosting-stack'}>
           {(platformTab === 'all' || platformTab === 'render') && (
             <section className="panel hosting-section">
               <div className="panel-header">

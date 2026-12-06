@@ -16,7 +16,7 @@ import {
 import type {
   ActionMode, EnvAuditResult, ErrorLogsSummaryResult, HealingPolicy, HealingSuggestionItem,
   IntegrationsPublic, Investigation, InvestigationRunResult, LogEntry, McpDiscoveryResult,
-  McpServerConfig, RecentLogs, RecoveryItem, SentinelSettings, SentinelThresholds,
+  McpServerConfig, MetricRecord, RecentLogs, RecoveryItem, SentinelSettings, SentinelThresholds,
 } from '../types/metrics'
 
 const MetricsHistoryChart = lazy(() => import('./MetricsHistoryChart'))
@@ -160,6 +160,21 @@ export function Metrics() {
       ...records.map((item) => item.service_name),
     ]),
   ).filter(Boolean)
+
+  const targetTypeMap = new Map((servicesData ?? []).map((item) => [item.service_name, item.target_type]))
+  const isVercelRecord = (record: MetricRecord) => {
+    const kind = record.target_type ?? targetTypeMap.get(record.service_name)
+    if (kind === 'web') return true
+    if (kind === 'api') return false
+    const host = (record.service_name || '').toLowerCase()
+    return host.includes('vercel') || (record.cpu_percent == null && record.memory_mb == null && record.p95_latency_ms == null)
+  }
+
+  const renderRecords = records.filter((record) => !isVercelRecord(record))
+  const vercelRecords = records.filter((record) => isVercelRecord(record))
+  const latestRender = renderRecords[0]
+  const latestVercel = vercelRecords[0]
+
   const chartData = [...records].reverse().map((record) => {
     const parsed = new Date(record.recorded_at)
     return {
@@ -171,7 +186,7 @@ export function Metrics() {
   })
 
   return <div className="page-content">
-    <PageHeader eyebrow="Metrics" title="Metrics history" description="Persisted monitoring samples from your configured Render and Vercel targets." onRefresh={() => void refresh()} refreshing={loading} />
+    <PageHeader eyebrow="Metrics" title="Metrics history" description="Persisted monitoring samples segregated vertically by Render backend and Vercel frontend." onRefresh={() => void refresh()} refreshing={loading} />
     {serviceOptions.length > 1 && <div className="summary-strip">
       <label htmlFor="metrics-service-filter">Target filter:</label>
       <select id="metrics-service-filter" className="inline-select" value={selectedService} onChange={(event) => setSelectedService(event.target.value)}>
@@ -183,10 +198,10 @@ export function Metrics() {
     {!!records.length && <>
       {records.every((record) => record.cpu_percent == null && record.memory_mb == null && record.p95_latency_ms == null && record.monitoring_latency_ms == null) && <div className="data-error">The collector has no target metric values yet. Configure a target URL in Settings and confirm it is reachable.</div>}
       <section className="metric-grid compact-grid">
-        <article className="metric-card"><div className="metric-head"><span>Samples shown</span><ChartNoAxesCombined size={16} /></div><div className="metric-value"><strong>{records.length}</strong></div><div className="metric-foot">Latest persisted records</div></article>
-        <article className="metric-card"><div className="metric-head"><span>Latest CPU</span><Activity size={16} /></div><div className="metric-value"><strong>{records[0].cpu_percent?.toFixed(1) ?? '—'}</strong><span>%</span></div><div className="metric-foot">{formatTime(records[0].recorded_at)}</div></article>
-        <article className="metric-card"><div className="metric-head"><span>Latest memory</span><Boxes size={16} /></div><div className="metric-value"><strong>{records[0].memory_mb?.toFixed(1) ?? '—'}</strong><span>MB</span></div><div className="metric-foot">{records[0].service_name}</div></article>
-        <article className="metric-card"><div className="metric-head"><span>Latest P95</span><Clock3 size={16} /></div><div className="metric-value"><strong>{records[0].p95_latency_ms?.toFixed(1) ?? '—'}</strong><span>ms</span></div><div className="metric-foot">Request latency</div></article>
+        <article className="metric-card"><div className="metric-head"><span>Render / API samples</span><ChartNoAxesCombined size={16} /></div><div className="metric-value"><strong>{renderRecords.length}</strong><span>of {records.length}</span></div><div className="metric-foot">{latestRender?.service_name ?? 'No Render target'}</div></article>
+        <article className="metric-card"><div className="metric-head"><span>Latest Render CPU</span><Activity size={16} /></div><div className="metric-value"><strong>{latestRender?.cpu_percent?.toFixed(1) ?? '—'}</strong><span>%</span></div><div className="metric-foot">{latestRender ? formatTime(latestRender.recorded_at) : 'No sample'}</div></article>
+        <article className="metric-card"><div className="metric-head"><span>Latest Render memory</span><Boxes size={16} /></div><div className="metric-value"><strong>{latestRender?.memory_mb?.toFixed(1) ?? '—'}</strong><span>MB</span></div><div className="metric-foot">P95: {latestRender?.p95_latency_ms?.toFixed(1) ?? '—'} ms</div></article>
+        <article className="metric-card"><div className="metric-head"><span>Latest Vercel latency</span><Clock3 size={16} /></div><div className="metric-value"><strong>{latestVercel?.monitoring_latency_ms?.toFixed(1) ?? '—'}</strong><span>ms</span></div><div className="metric-foot">{latestVercel?.service_name ?? 'No Vercel target'}</div></article>
       </section>
       <section className="panel chart-panel">
         <div className="panel-header"><div><span className="eyebrow">Historical samples</span><h3>CPU, memory and latency</h3></div><span className="chart-caption">Most recent {records.length} samples</span></div>
@@ -194,12 +209,72 @@ export function Metrics() {
           <MetricsHistoryChart data={chartData} />
         </Suspense>
       </section>
-      <section className="panel table-panel">
-        <div className="panel-header"><div><span className="eyebrow">Raw samples</span><h3>Recent metrics</h3></div></div>
-        <div className="table-scroll"><table className="data-table"><thead><tr><th>Recorded</th><th>Service</th><th>Health</th><th>CPU</th><th>Memory</th><th>P95 latency</th><th>Monitor latency</th></tr></thead>
-          <tbody>{records.slice(0, 30).map((record) => <tr key={record.id}><td>{formatTime(record.recorded_at)}</td><td>{record.service_name}</td><td><span className={`state-badge ${record.is_healthy ? 'healthy' : 'unhealthy'}`}>{record.is_healthy ? 'Healthy' : 'Unhealthy'}</span></td><td>{record.cpu_percent == null ? '—' : `${record.cpu_percent.toFixed(2)}%`}</td><td>{record.memory_mb == null ? '—' : `${record.memory_mb.toFixed(2)} MB`}</td><td>{record.p95_latency_ms == null ? '—' : `${record.p95_latency_ms.toFixed(2)} ms`}</td><td>{record.monitoring_latency_ms == null ? '—' : `${record.monitoring_latency_ms.toFixed(2)} ms`}</td></tr>)}</tbody>
-        </table></div>
-      </section>
+
+      <div className="platforms-vertical-split">
+        <section className="panel table-panel platform-pane">
+          <div className="panel-header">
+            <div>
+              <span className="eyebrow">Render · API Backend</span>
+              <h3>{latestRender?.service_name || 'Render samples'}</h3>
+            </div>
+            <span className="state-badge">{renderRecords.length} samples</span>
+          </div>
+          {renderRecords.length ? (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr><th>Recorded</th><th>Health</th><th>CPU</th><th>Memory</th><th>P95 latency</th><th>Probe</th></tr>
+                </thead>
+                <tbody>
+                  {renderRecords.slice(0, 30).map((record) => (
+                    <tr key={record.id}>
+                      <td>{formatTime(record.recorded_at)}</td>
+                      <td><span className={`state-badge ${record.is_healthy ? 'healthy' : 'unhealthy'}`}>{record.is_healthy ? 'Healthy' : 'Unhealthy'}</span></td>
+                      <td>{record.cpu_percent == null ? '—' : `${record.cpu_percent.toFixed(2)}%`}</td>
+                      <td>{record.memory_mb == null ? '—' : `${record.memory_mb.toFixed(2)} MB`}</td>
+                      <td>{record.p95_latency_ms == null ? '—' : `${record.p95_latency_ms.toFixed(2)} ms`}</td>
+                      <td>{record.monitoring_latency_ms == null ? '—' : `${record.monitoring_latency_ms.toFixed(2)} ms`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="state-card"><Activity size={16} /><span>No Render backend samples in current filter.</span></div>
+          )}
+        </section>
+
+        <section className="panel table-panel platform-pane">
+          <div className="panel-header">
+            <div>
+              <span className="eyebrow">Vercel · Web Frontend</span>
+              <h3>{latestVercel?.service_name || 'Vercel samples'}</h3>
+            </div>
+            <span className="state-badge">{vercelRecords.length} samples</span>
+          </div>
+          {vercelRecords.length ? (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr><th>Recorded</th><th>Service</th><th>Health</th><th>Response latency</th></tr>
+                </thead>
+                <tbody>
+                  {vercelRecords.slice(0, 30).map((record) => (
+                    <tr key={record.id}>
+                      <td>{formatTime(record.recorded_at)}</td>
+                      <td>{record.service_name}</td>
+                      <td><span className={`state-badge ${record.is_healthy ? 'healthy' : 'unhealthy'}`}>{record.is_healthy ? 'Healthy' : 'Unhealthy'}</span></td>
+                      <td>{record.monitoring_latency_ms == null ? '—' : `${record.monitoring_latency_ms.toFixed(2)} ms`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="state-card"><Activity size={16} /><span>No Vercel frontend samples in current filter.</span></div>
+          )}
+        </section>
+      </div>
     </>}
   </div>
 }
