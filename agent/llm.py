@@ -1,41 +1,46 @@
-
+import logging
 import os
-from dotenv import load_dotenv
-from adaption import Adaption
-
 from pathlib import Path
 
+from adaption import Adaption
+from dotenv import load_dotenv
+
+logger = logging.getLogger("sentinel.llm")
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-ENV_PATH = PROJECT_ROOT / "sentinel-backend" / ".env"
+load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(PROJECT_ROOT / "sentinel-backend" / ".env")
 
-load_dotenv(ENV_PATH)
+PRIMARY_MODEL = os.getenv("LLM_PRIMARY_MODEL", "glm-5.2")
+FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "deepseek-v4-flash")
 
-API_KEY = os.getenv("ADAPTION_API_KEY")
+_client: Adaption | None = None
 
-PRIMARY_MODEL = os.getenv(
-    "LLM_PRIMARY_MODEL", "glm-5.2"
-)
 
-FALLBACK_MODEL = os.getenv(
-    "LLM_FALLBACK_MODEL", "deepseek-v4-flash"
-)
+def _get_client() -> Adaption:
+    global _client
+    api_key = os.getenv("ADAPTION_API_KEY")
+    if not api_key:
+        raise RuntimeError("ADAPTION_API_KEY is missing")
+    if _client is None:
+        _client = Adaption(
+            api_key=api_key,
+            timeout=60.0,
+            max_retries=2,
+        )
+    return _client
 
-if not API_KEY:
-    raise RuntimeError("ADAPTION_API_KEY is missing")
-
-client = Adaption(
-    api_key=API_KEY,
-    timeout=60.0,
-    max_retries=2
-)
 
 def chat_completion(messages, tools=None):
     """Call the primary model, then fall back if it fails."""
 
-    models_to_try = [PRIMARY_MODEL]
+    client = _get_client()
+    primary = os.getenv("LLM_PRIMARY_MODEL", PRIMARY_MODEL)
+    fallback = os.getenv("LLM_FALLBACK_MODEL", FALLBACK_MODEL)
+    models_to_try = [primary]
 
-    if FALLBACK_MODEL != PRIMARY_MODEL:
-        models_to_try.append(FALLBACK_MODEL)
+    if fallback != primary:
+        models_to_try.append(fallback)
 
     last_error = None
 
@@ -45,8 +50,8 @@ def chat_completion(messages, tools=None):
                 "model": model,
                 "messages": messages,
                 "temperature": 0.2,
-                "max_completion_tokens": 2000,
-                "reasoning_effort": "high",
+                "max_completion_tokens": 8192,
+                "reasoning_effort": "medium",
             }
 
             if tools:
@@ -58,16 +63,17 @@ def chat_completion(messages, tools=None):
             return response.choices[0].message, model
 
         except Exception as error:
-            print(f"LLM error with {model}: {error}")
+            logger.warning("LLM error with %s: %s", model, error)
             last_error = error
 
     raise RuntimeError(
         f"All configured LLM models failed: {last_error}"
     )
 
+
 def list_available_models():
     """Return models available to the configured API key."""
 
-    response = client.models.list(type="hosted")
+    response = _get_client().models.list(type="hosted")
 
     return [model.id for model in response.data]

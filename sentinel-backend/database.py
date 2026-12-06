@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -8,20 +10,40 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+logger = logging.getLogger("sentinel.database")
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-supabase_url = os.getenv("SUPABASE_URL")
-supabase_key = os.getenv("SUPABASE_SERVICE_KEY")
-supabase = None
-
-if supabase_url and supabase_key:
-    from supabase import create_client
-
-    supabase = create_client(supabase_url, supabase_key)
-
 DATABASE_PATH = Path(__file__).resolve().parent / "sentinel.db"
+
+supabase_url = os.getenv("SUPABASE_URL", "").strip()
+supabase_key = os.getenv("SUPABASE_SERVICE_KEY", "").strip()
+supabase = None
+storage_fallback_reason: str | None = None
+
+
+def _normalize_supabase_url(url: str) -> str:
+    return re.sub(r"/rest/v1/?$", "", url.strip().rstrip("/"))
+
+
+def _init_supabase():
+    global supabase, storage_fallback_reason
+    if not (supabase_url and supabase_key):
+        return
+    try:
+        from supabase import create_client
+
+        client = create_client(_normalize_supabase_url(supabase_url), supabase_key)
+        for table in ("metrics", "incidents", "investigations"):
+            client.table(table).select("*").limit(1).execute()
+        supabase = client
+        storage_fallback_reason = None
+    except Exception as error:
+        logger.warning("Supabase unavailable (%s); falling back to SQLite.", error)
+        supabase = None
+        storage_fallback_reason = f"Supabase unavailable ({error}); using SQLite fallback."
 
 
 def _connect():
@@ -88,10 +110,12 @@ def _sqlite_rows(query: str, values: tuple = ()):
 
 def _read_investigation_rows(rows: list[dict]):
     for row in rows:
-        row["report"] = json.loads(row["report"])
+        if isinstance(row.get("report"), str):
+            row["report"] = json.loads(row["report"])
     return rows
 
 
+_init_supabase()
 if supabase is None:
     _initialize_sqlite()
 
@@ -130,22 +154,25 @@ def save_metrics(data: dict, service_name: str = "target-app"):
         return [{"id": cursor.lastrowid}]
 
 
-def get_recent_metrics(limit: int = 100):
+def get_recent_metrics(limit: int = 100, service_name: str | None = None):
     limit = max(1, min(int(limit), 500))
     if supabase is not None:
-        response = (
-            supabase.table("metrics")
-            .select("*")
-            .order("recorded_at", desc=True)
-            .limit(limit)
-            .execute()
-        )
+        query = supabase.table("metrics").select("*")
+        if service_name:
+            query = query.eq("service_name", service_name)
+        response = query.order("recorded_at", desc=True).limit(limit).execute()
         return response.data
 
-    rows = _sqlite_rows(
-        "SELECT * FROM metrics ORDER BY recorded_at DESC LIMIT ?",
-        (limit,),
-    )
+    if service_name:
+        rows = _sqlite_rows(
+            "SELECT * FROM metrics WHERE service_name = ? ORDER BY recorded_at DESC LIMIT ?",
+            (service_name, limit),
+        )
+    else:
+        rows = _sqlite_rows(
+            "SELECT * FROM metrics ORDER BY recorded_at DESC LIMIT ?",
+            (limit,),
+        )
     for row in rows:
         row["is_healthy"] = bool(row["is_healthy"])
     return rows
@@ -179,7 +206,7 @@ def get_recent_investigations(limit: int = 100):
             .limit(limit)
             .execute()
         )
-        return response.data
+        return _read_investigation_rows(response.data or [])
 
     return _read_investigation_rows(_sqlite_rows(
         "SELECT * FROM investigations ORDER BY created_at DESC LIMIT ?",
@@ -198,7 +225,7 @@ def get_incident_investigations(incident_id: str, limit: int = 10):
             .limit(limit)
             .execute()
         )
-        return response.data
+        return _read_investigation_rows(response.data or [])
 
     return _read_investigation_rows(_sqlite_rows(
         """SELECT * FROM investigations
@@ -316,7 +343,7 @@ def save_investigation(incident_id: str, report: dict):
     }
     if supabase is not None:
         response = supabase.table("investigations").insert(values).execute()
-        return response.data
+        return _read_investigation_rows(response.data or [])
 
     record = {
         "id": str(uuid.uuid4()),
@@ -333,3 +360,41 @@ def save_investigation(incident_id: str, report: dict):
         )
     record["report"] = report
     return [record]
+
+
+def get_investigation(investigation_id: str):
+    if supabase is not None:
+        response = (
+            supabase.table("investigations")
+            .select("*")
+            .eq("id", investigation_id)
+            .limit(1)
+            .execute()
+        )
+        rows = _read_investigation_rows(response.data or [])
+        return rows[0] if rows else None
+
+    rows = _read_investigation_rows(_sqlite_rows(
+        "SELECT * FROM investigations WHERE id = ? LIMIT 1",
+        (investigation_id,),
+    ))
+    return rows[0] if rows else None
+
+
+def update_investigation(investigation_id: str, report: dict):
+    if supabase is not None:
+        response = (
+            supabase.table("investigations")
+            .update({"report": report})
+            .eq("id", investigation_id)
+            .execute()
+        )
+        return _read_investigation_rows(response.data or [])
+
+    serialized = json.dumps(report, default=str)
+    with _connection() as connection:
+        cursor = connection.execute(
+            "UPDATE investigations SET report = ? WHERE id = ?",
+            (serialized, investigation_id),
+        )
+        return [{"id": investigation_id}] if cursor.rowcount else []
