@@ -178,7 +178,10 @@ function App() {
   if (checkingSession) {
     return (
       <div className="auth-screen">
-        <div className="state-card"><LoaderCircle size={18} className="spinning" /> Verifying operator session…</div>
+        <div className="auth-loading-stack">
+          <div className="brand-mark auth-logo"><img src="/seesaw-logo.png" alt="SeeSaw logo" /></div>
+          <div className="state-card"><LoaderCircle size={18} className="spinning" /> Verifying operator session…</div>
+        </div>
       </div>
     )
   }

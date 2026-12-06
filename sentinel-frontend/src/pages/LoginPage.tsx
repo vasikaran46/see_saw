@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { useState, type FormEvent } from 'react'
-import { LoaderCircle, Lock, ShieldCheck } from 'lucide-react'
+import { LoaderCircle, Lock } from 'lucide-react'
 import { API_BASE_URL, loginOperator } from '../services/api'
 import type { AuthSession } from '../types/metrics'
 
@@ -43,7 +43,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
     <div className="auth-screen">
       <div className="auth-card">
         <div className="auth-header">
-          <div className="brand-mark auth-logo"><ShieldCheck size={22} /></div>
+          <div className="brand-mark auth-logo"><img src="/seesaw-logo.png" alt="SeeSaw logo" /></div>
           <div>
             <span className="eyebrow">Autonomous Operations</span>
             <h1>SeeSaw</h1>

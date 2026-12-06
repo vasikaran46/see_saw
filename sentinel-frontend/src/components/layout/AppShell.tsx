@@ -37,7 +37,7 @@ export function AppShell({ connection, lastUpdated, targetName, username, onSign
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark"><ShieldCheck size={20} /></div>
+          <div className="brand-mark"><img src="/seesaw-logo.png" alt="SeeSaw logo" /></div>
           <div><strong>SeeSaw</strong><span>Application Intelligence</span></div>
         </div>
         <nav className="nav-list" aria-label="Primary navigation">
