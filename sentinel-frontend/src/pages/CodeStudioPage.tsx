@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -203,25 +203,25 @@ function FileTreeBranch({
 const QUICK_AGENT_ACTIONS = [
   {
     label: 'Harden Security',
-    hint: 'Fix secrets & unsafe patterns',
+    shortLabel: 'Harden',
     prompt: 'Harden security & replace unsafe patterns',
     icon: ShieldAlert,
   },
   {
     label: 'Error Handling',
-    hint: 'Guards & edge-case checks',
+    shortLabel: 'Error Guards',
     prompt: 'Improve error handling & edge-case checks',
     icon: AlertTriangle,
   },
   {
     label: 'Refactor Cleanly',
-    hint: 'Smaller, clearer helpers',
+    shortLabel: 'Refactor',
     prompt: 'Refactor into cleaner functions & improve readability',
     icon: Sparkles,
   },
   {
     label: 'Types & Docs',
-    hint: 'Strict types & docstrings',
+    shortLabel: 'Types & Docs',
     prompt: 'Add strict types and concise docstrings',
     icon: FileCode2,
   },
@@ -246,10 +246,16 @@ interface DiffLineItem {
 function buildCompactLineDiff(beforeText: string, afterText: string): {
   added: number
   removed: number
+  hasChanges: boolean
   lines: DiffLineItem[]
 } {
-  const a = beforeText.split('\n')
-  const b = afterText.split('\n')
+  const normA = beforeText.replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  const normB = afterText.replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  if (normA === normB) {
+    return { added: 0, removed: 0, hasChanges: false, lines: [] }
+  }
+  const a = normA.split('\n')
+  const b = normB.split('\n')
   let prefix = 0
   while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {
     prefix += 1
@@ -276,7 +282,7 @@ function buildCompactLineDiff(beforeText: string, afterText: string): {
   for (let i = a.length - suffix; i < ctxAfterEnd; i += 1) {
     out.push({ kind: 'context', text: a[i] })
   }
-  return { added: midB.length, removed: midA.length, lines: out }
+  return { added: midB.length, removed: midA.length, hasChanges: midA.length > 0 || midB.length > 0, lines: out }
 }
 
 export function CodeStudioPage() {
@@ -312,11 +318,19 @@ export function CodeStudioPage() {
   const [agentTurns, setAgentTurns] = useState<AgentChatTurn[]>([])
   const [agentViewMode, setAgentViewMode] = useState<Record<string, 'diff' | 'full'>>({})
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null)
+  const timelineRef = useRef<HTMLDivElement | null>(null)
 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; url?: string } | null>(null)
 
   const isDirty = Boolean(activePath) && editorContent !== originalContent
+
+  useEffect(() => {
+    const el = timelineRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [agentTurns, assisting])
 
   const filteredFiles = useMemo(() => {
     const q = fileFilter.trim().toLowerCase()
@@ -1022,60 +1036,85 @@ export function CodeStudioPage() {
               <div className="agent-context-bar">
                 <div className="agent-context-title">
                   <Bot size={14} className="agent-accent-icon" />
-                  <span>SeeSaw Code Agent</span>
-                  <span className={`status-pill ${assisting ? 'tone-warning' : activePath ? 'tone-healthy' : 'tone-muted'}`}>
-                    {assisting ? 'Thinking' : activePath ? 'Ready' : 'No file'}
+                  <span>Code Agent</span>
+                  <span className="agent-file-tag" title={activePath || undefined}>
+                    {activePath ? activePath.split('/').pop() : 'No file selected'}
                   </span>
                 </div>
-                {agentTurns.length > 0 && (
-                  <button
-                    type="button"
-                    className="agent-clear-btn"
-                    onClick={() => setAgentTurns([])}
-                    title="Clear conversation"
-                  >
-                    <Trash2 size={12} /> Clear
-                  </button>
-                )}
+                <div className="agent-context-actions">
+                  <span className={`agent-state-dot ${assisting ? 'thinking' : activePath ? 'ready' : 'idle'}`}>
+                    {assisting ? 'Thinking…' : activePath ? 'Ready' : 'Idle'}
+                  </span>
+                  {agentTurns.length > 0 && (
+                    <button
+                      type="button"
+                      className="agent-clear-btn"
+                      onClick={() => setAgentTurns([])}
+                      title="Clear conversation"
+                    >
+                      <Trash2 size={11} /> Clear
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="agent-quick-grid">
-                {QUICK_AGENT_ACTIONS.map(({ label, hint, prompt, icon: ActionIcon }) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className="agent-quick-card"
-                    onClick={() => void handleAssist(prompt)}
-                    disabled={!activePath || assisting}
-                    title={prompt}
-                  >
-                    <span className="agent-quick-icon"><ActionIcon size={13} /></span>
-                    <span className="agent-quick-copy">
-                      <strong>{label}</strong>
-                      <small>{hint}</small>
-                    </span>
-                  </button>
-                ))}
-              </div>
+              {agentTurns.length > 0 && (
+                <div className="agent-quick-strip" aria-label="Quick prompts">
+                  {QUICK_AGENT_ACTIONS.map(({ label, shortLabel, prompt, icon: ActionIcon }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="agent-quick-pill"
+                      onClick={() => void handleAssist(prompt)}
+                      disabled={!activePath || assisting}
+                      title={prompt}
+                    >
+                      <ActionIcon size={12} />
+                      <span>{shortLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-              <div className="agent-timeline">
+              <div className="agent-timeline" ref={timelineRef}>
                 {agentTurns.length === 0 ? (
-                  <div className="agent-welcome-card">
-                    <div className="agent-welcome-head">
-                      <Sparkles size={15} className="agent-accent-icon" />
-                      <strong>{activePath ? `Editing ${activePath.split('/').pop()}` : 'Open a file to start'}</strong>
+                  <div className="agent-empty-state">
+                    <div className="agent-welcome-card">
+                      <div className="agent-welcome-head">
+                        <Sparkles size={15} className="agent-accent-icon" />
+                        <strong>{activePath ? `Ready on ${activePath.split('/').pop()}` : 'Select a file to begin'}</strong>
+                      </div>
+                      <p>
+                        {activePath
+                          ? `Ask anything about ${activePath} (${lineCount} lines) or request targeted edits and security hardening.`
+                          : 'Pick a file from the Repository Tree on the left. AI replies and code diffs appear here cleanly before touching your repo.'}
+                      </p>
                     </div>
-                    <p>
-                      {activePath
-                        ? `Ask the agent to refactor functions, add input validation, tighten security, or explain edits on ${activePath} (${lineCount} lines).`
-                        : 'Choose any file from the Repository Tree on the left. Proposed changes appear here with a line diff before touching your repo.'}
-                    </p>
+                    <div className="agent-quick-list">
+                      <span className="agent-quick-heading">Quick actions</span>
+                      {QUICK_AGENT_ACTIONS.map(({ label, prompt, icon: ActionIcon }) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className="agent-starter-btn"
+                          onClick={() => void handleAssist(prompt)}
+                          disabled={!activePath || assisting}
+                        >
+                          <span className="agent-quick-icon"><ActionIcon size={13} /></span>
+                          <span className="agent-starter-text">
+                            <strong>{label}</strong>
+                            <small>{prompt}</small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   agentTurns.map((turn) => {
                     const diff = turn.result?.updated_content
                       ? buildCompactLineDiff(turn.beforeContent, turn.result.updated_content)
                       : null
+                    const hasEdits = Boolean(diff?.hasChanges)
                     const mode = agentViewMode[turn.id] ?? 'diff'
                     return (
                       <div key={turn.id} className="agent-turn">
@@ -1092,36 +1131,38 @@ export function CodeStudioPage() {
                         ) : !turn.result ? (
                           <div className="agent-thinking-card">
                             <LoaderCircle size={14} className="spinning" />
-                            <span>Analyzing {turn.targetPath.split('/').pop()} and preparing edits…</span>
+                            <span>Analyzing {turn.targetPath.split('/').pop()}…</span>
                           </div>
                         ) : (
                           <div className="agent-reply-card">
                             <div className="agent-reply-head">
                               <div className="issue-card-head">
-                                <span className="status-pill tone-info">{turn.result.model || 'Code Agent'}</span>
-                                {diff && (
+                                <span className="agent-model-badge">{turn.result.model || 'Code Agent'}</span>
+                                {hasEdits && diff && (
                                   <span className="agent-diff-stats">
                                     <em className="add">+{diff.added}</em>
                                     <em className="del">-{diff.removed}</em>
                                   </span>
                                 )}
                               </div>
-                              <div className="agent-view-tabs">
-                                <button
-                                  type="button"
-                                  className={mode === 'diff' ? 'active' : ''}
-                                  onClick={() => setAgentViewMode((p) => ({ ...p, [turn.id]: 'diff' }))}
-                                >
-                                  Diff
-                                </button>
-                                <button
-                                  type="button"
-                                  className={mode === 'full' ? 'active' : ''}
-                                  onClick={() => setAgentViewMode((p) => ({ ...p, [turn.id]: 'full' }))}
-                                >
-                                  Code
-                                </button>
-                              </div>
+                              {hasEdits && (
+                                <div className="agent-view-tabs">
+                                  <button
+                                    type="button"
+                                    className={mode === 'diff' ? 'active' : ''}
+                                    onClick={() => setAgentViewMode((p) => ({ ...p, [turn.id]: 'diff' }))}
+                                  >
+                                    Diff
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={mode === 'full' ? 'active' : ''}
+                                    onClick={() => setAgentViewMode((p) => ({ ...p, [turn.id]: 'full' }))}
+                                  >
+                                    Code
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
                             <p className="agent-reply-summary">{turn.result.summary || turn.result.explanation}</p>
@@ -1134,26 +1175,22 @@ export function CodeStudioPage() {
                               </ul>
                             )}
 
-                            {turn.result.updated_content && (
+                            {hasEdits && turn.result.updated_content && (
                               mode === 'diff' && diff ? (
                                 <div className="agent-diff-viewer">
-                                  {diff.added === 0 && diff.removed === 0 ? (
-                                    <div className="agent-diff-line context">No code lines modified.</div>
-                                  ) : (
-                                    diff.lines.slice(0, 120).map((dl, idx) => (
-                                      <div key={idx} className={`agent-diff-line ${dl.kind}`}>
-                                        <span className="diff-sigil">{dl.kind === 'add' ? '+' : dl.kind === 'del' ? '-' : ' '}</span>
-                                        <span>{dl.text || ' '}</span>
-                                      </div>
-                                    ))
-                                  )}
+                                  {diff.lines.slice(0, 120).map((dl, idx) => (
+                                    <div key={idx} className={`agent-diff-line ${dl.kind}`}>
+                                      <span className="diff-sigil">{dl.kind === 'add' ? '+' : dl.kind === 'del' ? '-' : ' '}</span>
+                                      <span>{dl.text || ' '}</span>
+                                    </div>
+                                  ))}
                                 </div>
                               ) : (
                                 <pre className="assist-code-preview">{turn.result.updated_content}</pre>
                               )
                             )}
 
-                            {turn.result.updated_content && (
+                            {hasEdits && turn.result.updated_content && (
                               <div className="agent-reply-actions">
                                 {turn.applied ? (
                                   <>
@@ -1197,22 +1234,18 @@ export function CodeStudioPage() {
               </div>
 
               <div className="agent-composer">
-                <div className="agent-composer-context">
-                  <FileCode2 size={12} />
-                  <span>{activePath ? `${activePath} · ${lineCount} lines` : 'Select a file to enable AI edits'}</span>
-                </div>
                 <textarea
                   id="ai-code-instruction"
                   aria-label="Ask AI Assistant"
-                  rows={3}
-                  placeholder={activePath ? `Ask AI to edit ${activePath.split('/').pop()}…` : 'Open a file from the left tree first…'}
+                  rows={2}
+                  placeholder={activePath ? `Ask or request an edit on ${activePath.split('/').pop()}…` : 'Select a file from the left tree first…'}
                   value={aiInstruction}
                   onChange={(e) => setAiInstruction(e.target.value)}
                   onKeyDown={handlePromptKeyDown}
                   disabled={!activePath}
                 />
                 <div className="agent-composer-footer">
-                  <small>Ctrl + Enter to send</small>
+                  <small>Ctrl+Enter to send</small>
                   <button
                     className="action-button compact"
                     type="button"
@@ -1220,7 +1253,7 @@ export function CodeStudioPage() {
                     disabled={!activePath || assisting || !aiInstruction.trim()}
                   >
                     {assisting ? <LoaderCircle size={13} className="spinning" /> : <SendHorizontal size={13} />}
-                    {assisting ? 'Generating…' : 'Send'}
+                    {assisting ? 'Sending…' : 'Send'}
                   </button>
                 </div>
               </div>
