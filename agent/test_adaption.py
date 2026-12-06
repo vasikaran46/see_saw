@@ -41,6 +41,43 @@ def test_llm_falls_back_when_primary_model_fails(monkeypatch):
     assert message.content == "ok"
 
 
+def test_llm_prefer_fast_and_latency_defaults(monkeypatch):
+    seen_kwargs = []
+
+    class FakeCompletions:
+        @staticmethod
+        def create(**kwargs):
+            seen_kwargs.append(kwargs)
+            return types.SimpleNamespace(
+                choices=[types.SimpleNamespace(message=types.SimpleNamespace(content='{"ok":true}'))]
+            )
+
+    fake_client = types.SimpleNamespace(
+        chat=types.SimpleNamespace(completions=FakeCompletions())
+    )
+    monkeypatch.setenv("ADAPTION_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PRIMARY_MODEL", "heavy-model")
+    monkeypatch.setenv("LLM_FALLBACK_MODEL", "fast-model")
+    monkeypatch.delenv("LLM_FAST_MODEL", raising=False)
+    monkeypatch.delenv("LLM_REASONING_EFFORT", raising=False)
+    monkeypatch.setattr(llm, "_client", fake_client)
+
+    _, fast_used = llm.chat_completion(
+        [{"role": "user", "content": "scan"}],
+        reasoning_effort="none",
+        max_completion_tokens=1600,
+        prefer_fast=True,
+    )
+    _, std_used = llm.chat_completion([{"role": "user", "content": "investigate"}])
+
+    assert fast_used == "fast-model"
+    assert std_used == "heavy-model"
+    assert seen_kwargs[0]["reasoning_effort"] == "none"
+    assert seen_kwargs[0]["max_completion_tokens"] == 1600
+    assert seen_kwargs[1]["reasoning_effort"] == "low"
+    assert seen_kwargs[1]["max_completion_tokens"] == 3072
+
+
 if __name__ == "__main__":
     print("Checking available models...")
     print(llm.list_available_models())

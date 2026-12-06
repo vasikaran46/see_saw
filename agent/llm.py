@@ -25,22 +25,43 @@ def _get_client() -> Adaption:
     if _client is None:
         _client = Adaption(
             api_key=api_key,
-            timeout=60.0,
-            max_retries=2,
+            timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", "30.0")),
+            max_retries=1,
         )
     return _client
 
 
-def chat_completion(messages, tools=None):
-    """Call the primary model, then fall back if it fails."""
+def _ordered_models(*candidates: str) -> list[str]:
+    ordered: list[str] = []
+    for candidate in candidates:
+        name = (candidate or "").strip()
+        if name and name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
+def chat_completion(
+    messages,
+    tools=None,
+    *,
+    reasoning_effort: str | None = None,
+    max_completion_tokens: int | None = None,
+    prefer_fast: bool = False,
+):
+    """Call the configured LLM models in priority order with fast fallback."""
 
     client = _get_client()
     primary = os.getenv("LLM_PRIMARY_MODEL", PRIMARY_MODEL)
     fallback = os.getenv("LLM_FALLBACK_MODEL", FALLBACK_MODEL)
-    models_to_try = [primary]
+    fast_model = (os.getenv("LLM_FAST_MODEL") or fallback or primary).strip()
 
-    if fallback != primary:
-        models_to_try.append(fallback)
+    if prefer_fast:
+        models_to_try = _ordered_models(fast_model, fallback, primary)
+    else:
+        models_to_try = _ordered_models(primary, fallback)
+
+    resolved_effort = (reasoning_effort or os.getenv("LLM_REASONING_EFFORT") or "low").strip()
+    resolved_tokens = int(max_completion_tokens or os.getenv("LLM_MAX_COMPLETION_TOKENS") or "3072")
 
     last_error = None
 
@@ -50,15 +71,23 @@ def chat_completion(messages, tools=None):
                 "model": model,
                 "messages": messages,
                 "temperature": 0.2,
-                "max_completion_tokens": 8192,
-                "reasoning_effort": "medium",
+                "max_completion_tokens": resolved_tokens,
             }
+            if resolved_effort:
+                kwargs["reasoning_effort"] = resolved_effort
 
             if tools:
                 kwargs["tools"] = tools
                 kwargs["tool_choice"] = "auto"
 
-            response = client.chat.completions.create(**kwargs)
+            try:
+                response = client.chat.completions.create(**kwargs)
+            except Exception as param_error:
+                if "reasoning_effort" in kwargs and "reasoning_effort" in str(param_error).lower():
+                    kwargs.pop("reasoning_effort", None)
+                    response = client.chat.completions.create(**kwargs)
+                else:
+                    raise
 
             return response.choices[0].message, model
 

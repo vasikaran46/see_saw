@@ -305,7 +305,16 @@ def summarize_error_logs(limit: int = 100, service_name: str | None = None) -> d
     ]
 
     try:
-        msg, model_used = chat_completion(messages, tools=None)
+        try:
+            msg, model_used = chat_completion(
+                messages,
+                tools=None,
+                reasoning_effort="none",
+                max_completion_tokens=1600,
+                prefer_fast=True,
+            )
+        except TypeError:
+            msg, model_used = chat_completion(messages, tools=None)
         parsed = _parse_report_json(msg.content or "")
         suggestions = normalize_healing_suggestions(
             parsed.get("healing_suggestions"),

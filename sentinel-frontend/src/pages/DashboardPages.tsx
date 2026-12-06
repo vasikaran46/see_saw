@@ -1235,10 +1235,12 @@ export function Settings({ onSettingsUpdated }: { onSettingsUpdated?: (updated: 
           <div><span>Target endpoints</span><strong className={settings.target_configured ? 'config-good' : 'error-text'}>{settings.target_configured ? `${settings.targets.length} configured` : 'Missing'}</strong></div>
           <div><span>AI provider</span><strong className={settings.llm_configured ? 'config-good' : 'error-text'}>{settings.llm_configured ? 'Configured' : 'Missing API key'}</strong></div>
           <div><span>Metrics storage</span><strong>{settings.storage_backend}</strong></div>
+          <div><span>Config storage</span><strong>{settings.config_storage_backend ?? 'sqlite'}</strong></div>
           <div><span>Primary model</span><strong>{settings.primary_model}</strong></div>
           <div><span>Fallback model</span><strong>{settings.fallback_model}</strong></div>
         </div>
         {settings.storage_note && <div className="data-error settings-note" role="status">{settings.storage_note}</div>}
+        {settings.config_storage_note && <div className="data-error settings-note" role="status">{settings.config_storage_note}</div>}
       </section>
 
       <div className="decision-note"><Check size={16} /><span>Secrets (such as API keys and database credentials) remain protected in the backend environment file and are never exposed to the browser.</span></div>

@@ -4,8 +4,16 @@ sentinel-frontend/.env
 env
 .venv/
 __pycache__/
+**/__pycache__/
 *.py[cod]
 .pytest_cache/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
 sentinel-backend/*.db
+sentinel-config.json
+sentinel_config.json
 sentinel-backend/sentinel_config.json
+sentinel-frontend/dist/
 

@@ -100,6 +100,26 @@ def _score_from_issues(issues: list[dict]) -> int:
     return max(0, min(100, score))
 
 
+def _call_chat_completion(
+    messages: list[dict],
+    *,
+    reasoning_effort: str,
+    max_completion_tokens: int,
+    prefer_fast: bool,
+):
+    from agent.llm import chat_completion
+
+    try:
+        return chat_completion(
+            messages,
+            reasoning_effort=reasoning_effort,
+            max_completion_tokens=max_completion_tokens,
+            prefer_fast=prefer_fast,
+        )
+    except TypeError:
+        return chat_completion(messages)
+
+
 def analyze_code_file(path: str, content: str) -> dict:
     """Inspect a source file for security vulnerabilities, reliability issues, and stronger alternatives."""
     static_issues = _static_scan_lines(content)
@@ -119,19 +139,19 @@ def analyze_code_file(path: str, content: str) -> dict:
 
     numbered = "\n".join(
         f"{idx}: {line}"
-        for idx, line in enumerate(content.splitlines()[:350], start=1)
+        for idx, line in enumerate(content.splitlines()[:300], start=1)
     )
 
     messages = [
         {
             "role": "system",
             "content": (
-                "You are a principal application security & code quality reviewer in SeeSaw Code Studio.\n"
-                "Analyze the provided file for security vulnerabilities, reliability bugs, error handling gaps, and maintainability issues.\n"
-                "For EVERY issue, cite the exact line number, show the vulnerable snippet, and provide a concrete stronger alternative.\n"
+                "You are a fast application security & code quality reviewer in SeeSaw Code Studio.\n"
+                "Identify real security vulnerabilities, reliability bugs, error handling gaps, and weak patterns (max 10 findings).\n"
+                "Be concise. Do NOT rewrite the entire file; only give short line snippets and stronger_alternative replacements.\n"
                 "Return ONLY valid JSON matching:\n"
                 "{\n"
-                '  "summary": "Brief assessment of code quality and security",\n'
+                '  "summary": "1-2 sentence assessment of code quality and security",\n'
                 '  "score": 85,\n'
                 '  "issues": [\n'
                 "    {\n"
@@ -140,12 +160,11 @@ def analyze_code_file(path: str, content: str) -> dict:
                 '      "severity": "critical | high | medium | low",\n'
                 '      "category": "security | reliability | performance | quality",\n'
                 '      "title": "Short issue title",\n'
-                '      "explanation": "Why this is risky or low quality",\n'
+                '      "explanation": "Concise reason why this is risky or weak",\n'
                 '      "vulnerable_snippet": "Exact problematic line(s)",\n'
-                '      "stronger_alternative": "Concrete secure/clean replacement code"\n'
+                '      "stronger_alternative": "Concrete secure/clean replacement lines"\n'
                 "    }\n"
-                "  ],\n"
-                '  "patched_content": "Optional complete improved file content (without line numbers) or null"\n'
+                "  ]\n"
                 "}"
             ),
         },
@@ -156,9 +175,12 @@ def analyze_code_file(path: str, content: str) -> dict:
     ]
 
     try:
-        from agent.llm import chat_completion
-
-        message, model_used = chat_completion(messages)
+        message, model_used = _call_chat_completion(
+            messages,
+            reasoning_effort="none",
+            max_completion_tokens=1600,
+            prefer_fast=True,
+        )
         parsed = _parse_report_json(message.content or "")
         ai_issues = parsed.get("issues") if isinstance(parsed.get("issues"), list) else []
 
@@ -202,14 +224,13 @@ def assist_code_edit(path: str, content: str, instruction: str) -> dict:
     if not os.getenv("ADAPTION_API_KEY"):
         raise RuntimeError("ADAPTION_API_KEY is missing; configure it in .env to enable the AI Code Assistant.")
 
-    from agent.llm import chat_completion
-
     messages = [
         {
             "role": "system",
             "content": (
                 "You are SeeSaw AI Code Assistant inside a web IDE.\n"
                 "Apply the developer's requested improvement cleanly, securely, and idiomatically without removing unrelated functionality.\n"
+                "Keep explanation and bullets concise.\n"
                 "Return ONLY valid JSON:\n"
                 "{\n"
                 '  "explanation": "Concise summary of changes made",\n'
@@ -228,7 +249,12 @@ def assist_code_edit(path: str, content: str, instruction: str) -> dict:
         },
     ]
 
-    message, model_used = chat_completion(messages)
+    message, model_used = _call_chat_completion(
+        messages,
+        reasoning_effort="low",
+        max_completion_tokens=4096,
+        prefer_fast=True,
+    )
     raw = message.content or ""
     try:
         parsed = _parse_report_json(raw)

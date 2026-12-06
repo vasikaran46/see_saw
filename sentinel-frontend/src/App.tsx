@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { LoaderCircle } from 'lucide-react'
@@ -54,6 +55,21 @@ function AuthenticatedApp({
 }) {
   const { status, connection, lastUpdated, error } = useStatus(true)
   const needsSetup = initialSettings ? initialSettings.setup_completed === false : false
+
+  useEffect(() => {
+    if (initialSettings !== null || connection !== 'connected') return
+    let active = true
+    getSettings()
+      .then((loaded) => {
+        if (active) onSettingsUpdated(loaded)
+      })
+      .catch(() => {
+        // retry on next status change
+      })
+    return () => {
+      active = false
+    }
+  }, [initialSettings, connection, onSettingsUpdated])
 
   return (
     <BrowserRouter>
@@ -132,11 +148,13 @@ function App() {
         setUsername(user.username)
         setInitialSettings(loadedSettings)
       })
-      .catch(() => {
+      .catch((cause) => {
         if (!active) return
-        clearAuthSession()
-        setUsername(null)
-        setInitialSettings(null)
+        if (axios.isAxiosError(cause) && cause.response?.status === 401) {
+          clearAuthSession()
+          setUsername(null)
+          setInitialSettings(null)
+        }
       })
       .finally(() => {
         if (active) setCheckingSession(false)

@@ -2,18 +2,27 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+
+import database
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_DIR = Path(__file__).resolve().parent
 load_dotenv(PROJECT_ROOT / ".env")
 load_dotenv(BACKEND_DIR / ".env")
 
-CONFIG_PATH = Path(os.getenv("SENTINEL_CONFIG_PATH", "").strip() or (BACKEND_DIR / "sentinel_config.json"))
+_DEFAULT_CONFIG_PATH = Path(os.getenv("SENTINEL_CONFIG_PATH", "").strip() or (BACKEND_DIR / "sentinel_config.json"))
+CONFIG_PATH = _DEFAULT_CONFIG_PATH
+CONFIG_DB_KEY = "sentinel_config"
+_STATE_CACHE_TTL_SECONDS = 15.0
 _lock = threading.Lock()
+_cached_state: dict | None = None
+_cached_state_at: float = 0.0
+_cached_state_scope: tuple[str, str, int] | None = None
 
 HEALING_ACTIONS = (
     "restart_service",
@@ -135,6 +144,12 @@ def _default_targets() -> list[dict]:
     return targets
 
 
+def _should_use_database() -> bool:
+    config_isolated = CONFIG_PATH != _DEFAULT_CONFIG_PATH
+    db_isolated = getattr(database, "DATABASE_PATH", None) != getattr(database, "_DEFAULT_DATABASE_PATH", None)
+    return (not config_isolated) or db_isolated
+
+
 def _read_file_config() -> dict | None:
     if not CONFIG_PATH.exists():
         return None
@@ -152,8 +167,81 @@ def _write_file_config(data: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _cache_scope() -> tuple[str, str, int]:
+    return (
+        str(CONFIG_PATH),
+        str(getattr(database, "DATABASE_PATH", "")),
+        id(getattr(database, "supabase", None)),
+    )
+
+
+def _maybe_bootstrap_supabase_config(data: dict) -> bool:
+    if getattr(database, "supabase", None) is None:
+        return False
+    if getattr(database, "config_storage_backend", "sqlite") == "supabase":
+        return True
+    integrations = data.get("integrations") if isinstance(data.get("integrations"), dict) else {}
+    token = str(integrations.get("supabase_access_token") or os.getenv("SUPABASE_ACCESS_TOKEN") or "").strip()
+    if not token:
+        return False
+    created, _ = database.ensure_supabase_config_table(token)
+    if created:
+        database.save_app_config(data, config_key=CONFIG_DB_KEY)
+        auth_cfg = database.get_app_config(config_key="sentinel_auth")
+        if auth_cfg:
+            database.save_app_config(auth_cfg, config_key="sentinel_auth")
+    return created
+
+
+def _persist_state(data: dict) -> None:
+    global _cached_state, _cached_state_at, _cached_state_scope
+    if _should_use_database():
+        _maybe_bootstrap_supabase_config(data)
+        database.save_app_config(data, config_key=CONFIG_DB_KEY)
+        _cached_state = json.loads(json.dumps(data, default=str))
+        _cached_state_at = time.monotonic()
+        _cached_state_scope = _cache_scope()
+        try:
+            _write_file_config(data)
+        except OSError:
+            pass
+        return
+    _cached_state = None
+    _write_file_config(data)
+
+
 def _load_state() -> dict:
-    saved = _read_file_config()
+    global _cached_state, _cached_state_at, _cached_state_scope
+    saved = None
+    if _should_use_database():
+        scope = _cache_scope()
+        now = time.monotonic()
+        if (
+            CONFIG_PATH == _DEFAULT_CONFIG_PATH
+            and _cached_state is not None
+            and _cached_state_scope == scope
+            and (now - _cached_state_at) < _STATE_CACHE_TTL_SECONDS
+        ):
+            saved = json.loads(json.dumps(_cached_state))
+        else:
+            saved = database.get_app_config(config_key=CONFIG_DB_KEY)
+            migrated_from_file = False
+            if saved is None:
+                file_saved = _read_file_config()
+                if file_saved is not None:
+                    saved = file_saved
+                    migrated_from_file = True
+            if saved is not None:
+                bootstrapped = _maybe_bootstrap_supabase_config(saved)
+                if migrated_from_file and not bootstrapped:
+                    database.save_app_config(saved, config_key=CONFIG_DB_KEY)
+            if saved is not None and CONFIG_PATH == _DEFAULT_CONFIG_PATH:
+                _cached_state = json.loads(json.dumps(saved, default=str))
+                _cached_state_at = now
+                _cached_state_scope = scope
+    else:
+        saved = _read_file_config()
+
     if saved is None:
         default_targets = _default_targets()
         return {
@@ -204,7 +292,7 @@ def set_setup_completed(completed: bool = True) -> bool:
     with _lock:
         state = _load_state()
         state["setup_completed"] = bool(completed)
-        _write_file_config(state)
+        _persist_state(state)
         return state["setup_completed"]
 
 
@@ -276,7 +364,7 @@ def add_or_update_target(
             targets.append(record)
 
         state["targets"] = targets
-        _write_file_config(state)
+        _persist_state(state)
         return dict(record)
 
 
@@ -288,7 +376,7 @@ def remove_target(target_id: str) -> bool:
         if len(filtered) == len(targets):
             return False
         state["targets"] = filtered
-        _write_file_config(state)
+        _persist_state(state)
         return True
 
 
@@ -342,7 +430,7 @@ def update_thresholds(
     with _lock:
         state = _load_state()
         state["thresholds"] = validated
-        _write_file_config(state)
+        _persist_state(state)
         return dict(validated)
 
 
@@ -383,7 +471,7 @@ def update_healing_policy(
 
         policy["action_modes"] = modes
         state["healing_policy"] = policy
-        _write_file_config(state)
+        _persist_state(state)
         return {
             "auto_heal_enabled": policy["auto_heal_enabled"],
             "cooldown_seconds": policy["cooldown_seconds"],
@@ -481,7 +569,7 @@ def update_integrations(updates: dict[str, str | None]) -> dict:
             integrations[key] = cleaned
         state["integrations"] = integrations
         state["setup_completed"] = True
-        _write_file_config(state)
+        _persist_state(state)
     return get_integrations_public()
 
 
@@ -619,7 +707,7 @@ def upsert_mcp_server(
             servers.append(record)
 
         state["mcp_servers"] = servers
-        _write_file_config(state)
+        _persist_state(state)
 
     return next(s for s in get_mcp_servers(include_secrets=False) if s["id"] == candidate_id)
 
@@ -632,5 +720,5 @@ def remove_mcp_server(server_id: str) -> bool:
         if len(filtered) == len(servers):
             return False
         state["mcp_servers"] = filtered
-        _write_file_config(state)
+        _persist_state(state)
         return True

@@ -1,4 +1,4 @@
-import axios from 'axios'
+import axios, { type InternalAxiosRequestConfig } from 'axios'
 import type {
   AuditEvent,
   AuthInfo,
@@ -70,8 +70,18 @@ export function clearAuthSession() {
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 25000,
 })
+
+interface RetryableConfig extends InternalAxiosRequestConfig {
+  _retried?: boolean
+}
+
+function isTransientGatewayOrNetworkError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false
+  if (!error.response) return true
+  return error.response.status === 502 || error.response.status === 503 || error.response.status === 504
+}
 
 api.interceptors.request.use((config) => {
   const token = getAuthToken()
@@ -83,34 +93,44 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
       const reqUrl = String(error.config?.url ?? '')
       if (!reqUrl.includes('/auth/login') && !reqUrl.includes('/auth/info')) {
         clearAuthSession()
         unauthorizedHandler?.()
       }
+      return Promise.reject(error)
     }
+
+    const reqConfig = error?.config as RetryableConfig | undefined
+    const method = String(reqConfig?.method ?? 'get').toUpperCase()
+    if (reqConfig && method === 'GET' && !reqConfig._retried && isTransientGatewayOrNetworkError(error)) {
+      reqConfig._retried = true
+      await new Promise((resolve) => window.setTimeout(resolve, 1200))
+      return api.request(reqConfig)
+    }
+
     return Promise.reject(error)
   },
 )
 
-export const getAuthInfo = () => api.get<AuthInfo>('/auth/info').then(({ data }) => data)
+export const getAuthInfo = () => api.get<AuthInfo>('/auth/info', { timeout: 30000 }).then(({ data }) => data)
 export const loginOperator = async (username: string, password: string): Promise<AuthSession> => {
   try {
-    const { data } = await api.post<AuthSession>('/auth/login', { username, password }, { timeout: 15000 })
+    const { data } = await api.post<AuthSession>('/auth/login', { username, password }, { timeout: 30000 })
     return data
   } catch (cause) {
-    if (axios.isAxiosError(cause) && !cause.response) {
-      await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const { data } = await api.post<AuthSession>('/auth/login', { username, password }, { timeout: 15000 })
+    if (isTransientGatewayOrNetworkError(cause)) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1000))
+      const { data } = await api.post<AuthSession>('/auth/login', { username, password }, { timeout: 30000 })
       return data
     }
     throw cause
   }
 }
 export const getCurrentUser = () =>
-  api.get<{ authenticated: boolean; username: string }>('/auth/me').then(({ data }) => data)
+  api.get<{ authenticated: boolean; username: string }>('/auth/me', { timeout: 30000 }).then(({ data }) => data)
 
 export const getStatus = () => api.get<StatusResponse>('/status').then(({ data }) => data)
 export const getServices = () => api.get<ServiceStatus[]>('/services').then(({ data }) => data)
@@ -127,7 +147,7 @@ export const summarizeErrorLogs = (limit = 100, serviceName?: string) =>
     .post<ErrorLogsSummaryResult>(
       '/logs/summarize',
       { limit, service_name: serviceName || undefined },
-      { timeout: 60000 },
+      { timeout: 90000 },
     )
     .then(({ data }) => data)
 export const getIncidents = (limit = 100) => api.get<Incident[]>('/incidents', { params: { limit } }).then(({ data }) => data)
@@ -194,9 +214,9 @@ export const commitCodeFile = (payload: {
   pr_description?: string
 }) => api.post<CodeCommitResult>('/code/commit', payload, { timeout: 30000 }).then(({ data }) => data)
 export const analyzeCodeFile = (path: string, content: string) =>
-  api.post<CodeAnalysisResult>('/code/analyze', { path, content }, { timeout: 45000 }).then(({ data }) => data)
+  api.post<CodeAnalysisResult>('/code/analyze', { path, content }, { timeout: 90000 }).then(({ data }) => data)
 export const assistCodeEdit = (path: string, content: string, instruction: string) =>
-  api.post<CodeAssistResult>('/code/assist', { path, content, instruction }, { timeout: 45000 }).then(({ data }) => data)
+  api.post<CodeAssistResult>('/code/assist', { path, content, instruction }, { timeout: 120000 }).then(({ data }) => data)
 
 // Database Studio APIs
 export const fetchDatabaseTables = (source: DbSource = 'primary', projectRef = '') =>

@@ -55,6 +55,7 @@ from config_store import (
 )
 import database
 from database import (
+    get_config_storage_status,
     get_incident,
     get_incident_investigations,
     get_investigation,
@@ -716,6 +717,7 @@ class UnifiedConnectionsRequest(BaseModel):
 
 def _build_settings_response() -> dict:
     targets = get_targets()
+    config_storage = get_config_storage_status()
     return {
         "setup_completed": is_setup_completed(),
         "service_name": _active_service_name(),
@@ -725,6 +727,8 @@ def _build_settings_response() -> dict:
         "llm_configured": bool(os.getenv("ADAPTION_API_KEY")),
         "storage_backend": "supabase" if database.supabase is not None else "sqlite",
         "storage_note": database.storage_fallback_reason,
+        "config_storage_backend": config_storage["config_storage_backend"],
+        "config_storage_note": config_storage["config_storage_note"],
         "primary_model": os.getenv("LLM_PRIMARY_MODEL", "glm-5.2"),
         "fallback_model": os.getenv("LLM_FALLBACK_MODEL", "deepseek-v4-flash"),
         "thresholds": get_thresholds(),

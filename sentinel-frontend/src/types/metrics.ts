@@ -421,6 +421,8 @@ export interface SentinelSettings {
   llm_configured: boolean
   storage_backend: 'supabase' | 'sqlite'
   storage_note?: string | null
+  config_storage_backend?: 'supabase' | 'sqlite'
+  config_storage_note?: string | null
   primary_model: string
   fallback_model: string
   thresholds: SentinelThresholds
